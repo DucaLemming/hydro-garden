@@ -25,7 +25,7 @@ The steps are in the app under Settings, Google Calendar. In short: create a Goo
 
 ## Growth model
 
-Sprouting and first true leaves follow seed packet times. The stretch from true leaves to first harvest is multiplied by a per-plant factor (`growthSpeed` in `js/schedule.js`): a weighted geometric mean of your own recorded harvests of that plant (weight 3), related plants (1.5), any plant (0.5), the [Growstuff](https://www.growstuff.org) median days to first harvest (1, ignored when far off) and a starting value (1). "Not ready yet" counts half, as a lower bound. Growstuff medians are bundled in `js/growstuff.js` and refreshed monthly by the browser.
+`js/learn.js` learns each stage per plant: sowing to sprouts, sprouts to true leaves, true leaves to first harvest (fruit plants: to flowering) and harvest life. Every recorded date becomes a result in `state.learn`, kept per plant across resowing (`syncLearn`); the plants in the tray are always re-read from their slots (`deriveRuns`). `learnModel` keeps a normal belief about log(days) per plant and stage: it starts at the packet time (first harvest also uses the starting value and the [Growstuff](https://www.growstuff.org) median), is shifted by what related plants did, and is narrowed by each own result. A "not yet" only counts when it is later than the current estimate. The 80% range is shown where it helps. Manual mode uses packet times with a fixed factor.
 
 ## Fully automatic calendar updates
 

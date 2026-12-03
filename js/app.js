@@ -306,8 +306,9 @@ function plantingSteps(p) {
   ];
 }
 
-const hd = p => { const f = speedNow().forPlant(p.id); return Math.round(p.cut === 'fruit' && p.flower ? p.trueLeaves + (p.flower - p.trueLeaves) * f + (p.harvest - p.flower) : p.trueLeaves + (p.harvest - p.trueLeaves) * f); };
-const ld = p => Math.round(p.trueLeaves + (p.life - p.trueLeaves) * speedNow().forPlant(p.id));
+const hd = p => plantDays(p, speedNow().forPlant(p.id)).harvest;
+const hdRange = p => { const x = plantDays(p, speedNow().forPlant(p.id)); return x.harvestLo ? ` (likely day ${x.harvestLo} to ${x.harvestHi})` : ''; };
+const ld = p => { const x = plantDays(p, speedNow().forPlant(p.id)); return x.end ? x.end - x.harvest : null; };
 function plantFacts(p) {
   const rows = [
     ['Start from', START_LABEL[p.start]],
@@ -315,8 +316,8 @@ function plantFacts(p) {
     p.start === 'seed' ? ['Sprouts after', `${p.germ[0]} to ${p.germ[1]} days`] : ['Settles in', `${p.germ[0]} to ${p.germ[1]} days`],
     p.start === 'seed' && p.keep < p.seeds[1] ? ['Thin to', `${p.keep} plants`] : null,
     p.flower ? ['First flowers', `about day ${p.flower}`] : null,
-    ['First harvest', `about day ${hd(p)} (week ${Math.ceil(hd(p) / 7)}) in your tray`],
-    ['Lasts', p.life ? `about ${ld(p)} days, then replace` : 'many months'],
+    ['First harvest', `about day ${hd(p)} (week ${Math.ceil(hd(p) / 7)}) in your tray${hdRange(p)}`],
+    ['Lasts', p.life ? `about ${ld(p)} days of harvesting, then replace` : 'many months'],
     ['Height', `${p.height}${p.cm ? `, ${p.cm[0]} to ${p.cm[1]} cm` : ''}`],
     ['Water', { wet: 'loves wet roots', normal: 'normal', dry: 'prefers a drier root zone' }[p.water]],
   ].filter(Boolean);
@@ -495,17 +496,18 @@ function viewSettings() {
 
 function growthCard() {
   const sp = speedNow(), s = state.settings, pm = plants();
-  const ids = [...new Set(SLOT_IDS.map(i => state.slots[i].plant).filter(Boolean))];
-  const rows = ids.map(pid => { const p = pm[pid]; if (!p) return ''; const own = sp.obs.filter(o => o.pid === pid), gs = gsDays(state, pid), g = sp.gsRatio(pid);
-    return `<tr><td>${esc(p.name)}</td><td>${own.length ? own.map(o => `${o.r.toFixed(2)}${o.exact ? '' : '+'}`).join(', ') : '–'}</td><td>${gs ? `day ${gs}${g ? '' : ' (ignored)'}` : '–'}</td><td><strong>${sp.forPlant(pid).toFixed(2)}</strong></td><td>day ${hd(p)}</td></tr>`; }).join('');
+  const ids = [...new Set(SLOT_IDS.map(i => state.slots[i].plant).filter(Boolean))].filter(id => pm[id]);
+  const cell = x => x ? `${x.d} days<small> (${x.lo} to ${x.hi}), ${x.n ? `${x.n} result${x.n > 1 ? 's' : ''}` : 'no results yet'}</small>` : '–';
+  const rows = ids.map(pid => { const p = pm[pid], st = sp.stats(pid); return `<tr><td>${esc(p.name)}</td><td>${p.start === 'seed' ? cell(st.sprout) : '–'}</td><td>${cell(st.leaves)}</td><td>${cell(st.harvest)}</td><td>${p.life ? cell(st.life) : '–'}</td></tr>`; }).join('');
+  const total = (sp.results || []).filter(e => !e.min).length;
   return `<section class="card" id="growth"><h2>Growth speed</h2>
-    <p>Sprouting follows the seed packet times. Growing from seedling to harvest size depends on light and warmth, so each plant gets its own factor: how many times longer than the packet it takes in your tray.</p>
-    <p>${sp.manual ? `Using your fixed value for all plants: <strong>${sp.start.toFixed(2)} times</strong> the packet time.` : `Each factor mixes, from strongest to weakest: <strong>your own harvests</strong> of that plant, harvests of related plants, harvests of any plant, the <strong>median of Growstuff gardeners</strong>, and the starting value ${sp.start.toFixed(2)}. Every "Harvested today", "Not ready yet" and weekly check updates it.`}</p>
-    ${ids.length ? `<div class="tablewrap"><table><thead><tr><th>Plant</th><th>Your results</th><th>Growstuff median</th><th>Factor used</th><th>First harvest</th></tr></thead><tbody>${rows}</tbody></table></div>
-    <p class="note">"Your results" are the factors from your harvests; a + means "at least", from a "not ready yet". Growstuff counts outdoor gardens and seedlings planted out, so medians that are far off for a plant are ignored. Growstuff data: <a href="https://www.growstuff.org" target="_blank" rel="noopener">growstuff.org</a>, recorded by its gardeners as open data.</p>` : ''}
+    ${sp.manual ? `<p>Using your fixed value for all plants: <strong>${sp.start.toFixed(2)} times</strong> the packet time from seedling to harvest. Sprouting and true leaves follow the packet.</p>` : `<p>Every plant you grow teaches the plan how that plant behaves in your tray. Each date you record (sprouts, true leaves, first harvest, end) is kept for that plant, also after you resow, so the next sowing of it starts from what the last ones did. "Not yet" answers count too: they can only move a date later.</p>
+    <p>Before a plant has results of its own, it starts from the seed packet, the starting value below for growing to harvest size, the <strong>median of Growstuff gardeners</strong>, and what related plants did. With two or three results of its own, its own results count most. ${total ? `So far: <strong>${total}</strong> recorded result${total > 1 ? 's' : ''}.` : ''}</p>
+    ${ids.length ? `<div class="tablewrap"><table><thead><tr><th>Plant</th><th>Sprouts after</th><th>True leaves after</th><th>First harvest after</th><th>Harvest for</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="note">Each stage counts from the end of the previous one: sowing, sprouts, true leaves, first harvest. The range in brackets is where the next plant most likely lands (8 in 10); it gets narrower with every result. Growstuff data: <a href="https://www.growstuff.org" target="_blank" rel="noopener">growstuff.org</a>, recorded by its gardeners as open data.</p>` : ''}`}
     <div class="grid2">
-    ${field({ id: 'g-mode', label: 'How to set the speed', type: 'select', path: 'settings.growthMode', value: s.growthMode || 'auto', options: [['auto', 'Learn from my plants'], ['manual', 'Use my value below for all plants']], help: 'Learn from my plants: each plant\'s factor follows your recorded harvests, related plants and Growstuff. Use my value: the starting value below is used for every plant.' })}
-    ${field({ id: 'g-f', label: 'Starting value', path: 'settings.growthFactor', value: s.growthFactor ?? DEFAULT_GROWTH, unit: 'times packet time', min: 0.5, max: 4, step: 0.1, help: 'How much longer than the seed packet plants take from seedling to harvest before you have harvests of your own. 1 = as on the packet, 2 = twice as long.' })}
+    ${field({ id: 'g-mode', label: 'How to set the speed', type: 'select', path: 'settings.growthMode', value: s.growthMode || 'auto', options: [['auto', 'Learn from my plants'], ['manual', 'Use my value below for all plants']], help: 'Learn from my plants: each plant and stage follows your recorded results. Use my value: packet times, with growing to harvest size stretched by the value below.' })}
+    ${field({ id: 'g-f', label: 'Starting value', path: 'settings.growthFactor', value: s.growthFactor ?? DEFAULT_GROWTH, unit: 'times packet time', min: 0.5, max: 4, step: 0.1, help: 'How much longer than the seed packet plants take from true leaves to harvest size, before there are results. 1 = as on the packet, 2 = twice as long.' })}
     </div></section>`;
 }
 
@@ -579,7 +581,7 @@ function slotSheet(id) {
     <div class="sheet-head"><h2>Slot ${id}${p ? `: ${esc(p.name)}` : ''}</h2><button class="btn small" data-action="close-sheet">Close</button></div>
     ${field({ id: 's-plant', label: 'Plant in this slot', type: 'select', path: `slots.${id}.plant`, value: sl.plant || '', options: opts, help: 'Choose what grows in this basket. Changing the plant clears the dates of the old one.' })}
     ${p ? `
-    <p class="stage-line"><span class="sw st-${st.key}"></span>${st.label}${m && st.key !== 'planned' ? `, day ${diffDays(d, m.S)}` : ''}${m ? `. First harvest expected ${fmt(m.harvest)}${m.end ? `, replace around ${fmt(m.end)}` : ''}.` : ''}</p>
+    <p class="stage-line"><span class="sw st-${st.key}"></span>${st.label}${m && st.key !== 'planned' ? `, day ${diffDays(d, m.S)}` : ''}${m ? `. First harvest expected ${fmt(m.harvest)}${m.harvestFrom ? `, likely ${fmt(m.harvestFrom)} to ${fmt(m.harvestTo)}` : ''}${m.end ? `, replace around ${fmt(m.end)}` : ''}.` : ''}</p>
     <div class="row">${sl.sown ? `<button class="btn" data-action="resow" data-slot="${id}">Start a new sowing today</button>` : `<button class="btn primary" data-action="sow-today" data-slot="${id}">${p.start === 'seed' ? 'Sown' : 'Planted'} today</button>`}</div>
     <details class="dates" ${sl.sown ? 'open' : ''}><summary>Dates for this slot</summary><div class="grid2">
       ${df('sown', p.start === 'seed' ? 'Sown on' : 'Planted on', 'The day the seeds went into the plug (or the plant into the basket). Pick the date from the calendar. Every later date in the plan counts from it.')}
