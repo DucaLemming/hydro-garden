@@ -89,6 +89,21 @@ console.log(sch.tasks.slice(0, 60).map(t => `${t.date} ${t.cat.padEnd(7)} ${t.ti
   sl.ready = addDays(today, 30); assert.equal(milestones(sl, r).harvest, sl.ready);
   sl.endSeen = addDays(today, 45); assert.equal(milestones(sl, r).end, sl.endSeen);
   for (const p of PLANTS) for (const k of [...problemsFor(p).own, ...problemsFor(p).general]) assert.ok(PROBLEMS[k], `${p.id}:${k}`); }
+// per-plant learning with Growstuff as a prior
+{ const base = structuredClone(state), sp0 = growthSpeed(base, pm, today);
+  assert.ok(sp0.gsRatio('rocket') > 2 && sp0.gsRatio('curly-parsley') === null, 'growstuff ratio, absurd medians ignored');
+  assert.ok(sp0.forPlant('rocket') > sp0.forPlant('lettuce'), 'growstuff makes rocket slower than lettuce before own data');
+  // two rocket harvests at 1.2x: rocket follows its own data; lettuce (other family) barely moves; pak choi (same family) moves more
+  const st9 = structuredClone(base); st9.slots.A4.plant = 'rocket';
+  for (const id of ['C3', 'A4']) { st9.slots[id].firstHarvest = addDays(milestones(st9.slots[id], pm.rocket).tl, Math.round((pm.rocket.harvest - pm.rocket.trueLeaves) * 1.2)); }
+  st9.slots.B2.plant = 'pak-choi';
+  const sp9 = growthSpeed(st9, pm, today);
+  assert.ok(Math.abs(sp9.forPlant('rocket') - 1.2) < 0.45 && sp9.forPlant('rocket') < sp0.forPlant('rocket'), `rocket ${sp9.forPlant('rocket')}`);
+  const dl = Math.abs(sp9.forPlant('lettuce') - sp0.forPlant('lettuce')), dp = Math.abs(sp9.forPlant('pak-choi') - sp0.forPlant('pak-choi'));
+  assert.ok(dp > dl, `family shares more (${dp} vs ${dl})`);
+  // the Growstuff refresh stored in state overrides the bundled number
+  const st10 = structuredClone(base); st10.growstuff = { rocket: { h: 30, at: '2026-12-01T00:00:00Z' } };
+  assert.ok(growthSpeed(st10, pm, today).forPlant('rocket') < sp0.forPlant('rocket')); }
 console.log('ALL TESTS PASSED');
 
 // --- Google Calendar sync against a fake API

@@ -7,6 +7,7 @@ import { sync, hasToken, hash } from './gcal.js';
 import { crossSection, gauge, cutGlyph } from './diagrams.js';
 import { today, addDays, diffDays, fmt, fmtLong, round, esc } from './util.js';
 import { viewGuide } from './guide.js';
+import { GS_NAME, gsDays, fetchGrowstuff } from './growstuff.js';
 import { loadCfg, saveCfg, reconcile, pull, readJson, repoFromLocation, BRANCH } from './ghsync.js';
 
 let state = load();
@@ -169,9 +170,9 @@ function taskRow(t, { showDate = false } = {}) {
 }
 
 function trayMap(compact = false) {
-  const pm = plants(), d = today(), right = state.settings.funnelSide === 'right', F = speedNow().f;
+  const pm = plants(), d = today(), right = state.settings.funnelSide === 'right', sp = speedNow();
   const slot = id => {
-    const sl = state.slots[id], p = pm[sl.plant], st = stageOf(sl, p, d, F);
+    const sl = state.slots[id], p = pm[sl.plant], st = stageOf(sl, p, d, p ? sp.forPlant(p.id) : undefined);
     return `<button class="slot st-${st.key} ${p?.height === 'tall' ? 'tall' : ''}" data-action="open-slot" data-slot="${id}" aria-label="Slot ${id}: ${p ? esc(p.name) : 'empty'}, ${st.label}">
       <span class="slot-id">${id}</span><span class="slot-name">${p ? esc(short(p)) : 'Empty'}</span><span class="slot-stage">${st.label}${st.manual ? ' ✓' : ''}</span></button>`;
   };
@@ -304,8 +305,8 @@ function plantingSteps(p) {
   ];
 }
 
-const hd = p => Math.round(p.trueLeaves + (p.harvest - p.trueLeaves) * speedNow().f);
-const ld = p => Math.round(p.trueLeaves + (p.life - p.trueLeaves) * speedNow().f);
+const hd = p => { const f = speedNow().forPlant(p.id); return Math.round(p.cut === 'fruit' && p.flower ? p.trueLeaves + (p.flower - p.trueLeaves) * f + (p.harvest - p.flower) : p.trueLeaves + (p.harvest - p.trueLeaves) * f); };
+const ld = p => Math.round(p.trueLeaves + (p.life - p.trueLeaves) * speedNow().forPlant(p.id));
 function plantFacts(p) {
   const rows = [
     ['Start from', START_LABEL[p.start]],
@@ -492,15 +493,18 @@ function viewSettings() {
 }
 
 function growthCard() {
-  const sp = speedNow(), s = state.settings, pct = Math.round(100 / sp.f);
+  const sp = speedNow(), s = state.settings, pm = plants();
+  const ids = [...new Set(SLOT_IDS.map(i => state.slots[i].plant).filter(Boolean))];
+  const rows = ids.map(pid => { const p = pm[pid]; if (!p) return ''; const own = sp.obs.filter(o => o.pid === pid), gs = gsDays(state, pid), g = sp.gsRatio(pid);
+    return `<tr><td>${esc(p.name)}</td><td>${own.length ? own.map(o => `${o.r.toFixed(2)}${o.exact ? '' : '+'}`).join(', ') : '–'}</td><td>${gs ? `day ${gs}${g ? '' : ' (ignored)'}` : '–'}</td><td><strong>${sp.forPlant(pid).toFixed(2)}</strong></td><td>day ${hd(p)}</td></tr>`; }).join('');
   return `<section class="card" id="growth"><h2>Growth speed</h2>
-    <p>Sprouting follows the seed packet times. Growing from seedling to harvest size depends on light and warmth, so the plan stretches that part by a factor.
-    ${sp.learned ? `Learned from ${sp.obs.length} plant${sp.obs.length > 1 ? 's' : ''}: they take <strong>${sp.f.toFixed(2)} times</strong> as long as the packet says (about ${pct} % of packet speed).` : `No harvests recorded yet, so it uses the starting value: <strong>${sp.f.toFixed(2)} times</strong> the packet time.`}</p>
-    <p>Every "Harvested today" and every "Not ready yet" on a harvest task updates this, and all dates in the plan and the calendar follow.</p>
-    ${sp.obs.length ? `<div class="tablewrap"><table><thead><tr><th>Slot</th><th>Plant</th><th>Factor</th><th>From</th></tr></thead><tbody>${sp.obs.map(o => `<tr><td>${o.id}</td><td>${esc(o.plant)}</td><td>${o.r.toFixed(2)}</td><td>${o.exact ? 'recorded date' : 'not ready yet, at least'}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    <p>Sprouting follows the seed packet times. Growing from seedling to harvest size depends on light and warmth, so each plant gets its own factor: how many times longer than the packet it takes in your tray.</p>
+    <p>${sp.manual ? `Using your fixed value for all plants: <strong>${sp.start.toFixed(2)} times</strong> the packet time.` : `Each factor mixes, from strongest to weakest: <strong>your own harvests</strong> of that plant, harvests of related plants, harvests of any plant, the <strong>median of Growstuff gardeners</strong>, and the starting value ${sp.start.toFixed(2)}. Every "Harvested today", "Not ready yet" and weekly check updates it.`}</p>
+    ${ids.length ? `<div class="tablewrap"><table><thead><tr><th>Plant</th><th>Your results</th><th>Growstuff median</th><th>Factor used</th><th>First harvest</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <p class="note">"Your results" are the factors from your harvests; a + means "at least", from a "not ready yet". Growstuff counts outdoor gardens and seedlings planted out, so medians that are far off for a plant are ignored. Growstuff data: <a href="https://www.growstuff.org" target="_blank" rel="noopener">growstuff.org</a>, recorded by its gardeners as open data.</p>` : ''}
     <div class="grid2">
-    ${field({ id: 'g-mode', label: 'How to set the speed', type: 'select', path: 'settings.growthMode', value: s.growthMode || 'auto', options: [['auto', 'Learn from my plants'], ['manual', 'Use my value below']], help: 'Learn from my plants: the factor follows your recorded harvests. Use my value: the factor below is always used.' })}
-    ${field({ id: 'g-f', label: 'Starting value', path: 'settings.growthFactor', value: s.growthFactor ?? DEFAULT_GROWTH, unit: 'times packet time', min: 0.5, max: 4, step: 0.1, help: 'How much longer than the seed packet plants take from seedling to harvest. 1 = as on the packet, 2 = twice as long. Used until your first harvests are recorded, and always in "Use my value" mode.' })}
+    ${field({ id: 'g-mode', label: 'How to set the speed', type: 'select', path: 'settings.growthMode', value: s.growthMode || 'auto', options: [['auto', 'Learn from my plants'], ['manual', 'Use my value below for all plants']], help: 'Learn from my plants: each plant\'s factor follows your recorded harvests, related plants and Growstuff. Use my value: the starting value below is used for every plant.' })}
+    ${field({ id: 'g-f', label: 'Starting value', path: 'settings.growthFactor', value: s.growthFactor ?? DEFAULT_GROWTH, unit: 'times packet time', min: 0.5, max: 4, step: 0.1, help: 'How much longer than the seed packet plants take from seedling to harvest before you have harvests of your own. 1 = as on the packet, 2 = twice as long.' })}
     </div></section>`;
 }
 
@@ -519,7 +523,7 @@ function applyState(id, entry) {
     if (st === 'young' && !sl.trueLeaves) { if (!sl.sprouted && p.start === 'seed') sl.sprouted = d; sl.trueLeaves = d; }
     if (i < 4) {   // not ready to harvest yet
       if (sl.ready) sl.ready = null;
-      const m = milestones(sl, p, speedNow().f);
+      const m = milestones(sl, p, speedNow().forPlant(p.id));
       if (m && !sl.firstHarvest && m.harvest <= addDays(d, 2)) sl.notReady = d;
     }
     if (st === 'harvest' && !sl.firstHarvest && !sl.ready) sl.ready = d;
@@ -528,7 +532,7 @@ function applyState(id, entry) {
   }
   if ((entry.problems || []).some(k => PROBLEMS[k]?.[2] === 'end') && !sl.endSeen) sl.endSeen = d;
 }
-const draftFor = id => { const sl = state.slots[id], p = plants()[sl.plant], st = stageOf(sl, p, today(), speedNow().f), last = (sl.log || []).find(e => e.date === today()); return { slot: id, stage: last?.stage || (ORDER.includes(st.key) ? st.key : null), problems: last ? [...last.problems] : [], note: last?.note || '' }; };
+const draftFor = id => { const sl = state.slots[id], p = plants()[sl.plant], st = stageOf(sl, p, today(), speedNow().forPlant(p.id)), last = (sl.log || []).find(e => e.date === today()); return { slot: id, stage: last?.stage || (ORDER.includes(st.key) ? st.key : null), problems: last ? [...last.problems] : [], note: last?.note || '' }; };
 
 function stateEditor(dr) {
   const p = plants()[state.slots[dr.slot].plant], pr = problemsFor(p);
@@ -552,7 +556,7 @@ function stateHistory(sl) {
 function viewCheck() {
   const c = ui.check;
   if (!c) return `<header class="view-head"><h1>Plant check</h1></header><section class="card"><p>No check running. Start it from the "Weekly plant check" task on the <a href="#/today">Today</a> page, or set a plant's stage in its slot on the <a href="#/tray">Tray</a>.</p></section>`;
-  const id = c.list[c.i], sl = state.slots[id], p = plants()[sl.plant], m = milestones(sl, p, speedNow().f), pred = stageOf({ ...sl, log: [] }, p, today(), speedNow().f), prev = (sl.log || []).filter(e => e.date < today()).slice(-1)[0];
+  const id = c.list[c.i], sl = state.slots[id], p = plants()[sl.plant], m = milestones(sl, p, speedNow().forPlant(p.id)), pred = stageOf({ ...sl, log: [] }, p, today(), speedNow().forPlant(p.id)), prev = (sl.log || []).filter(e => e.date < today()).slice(-1)[0];
   ui.draft = c.drafts[id] ||= draftFor(id);
   return `<header class="view-head"><h1>Weekly plant check</h1><p class="sub">Plant ${c.i + 1} of ${c.list.length}</p>
     <div class="progress" aria-hidden="true"><span style="width:${(c.i / c.list.length) * 100}%"></span></div></header>
@@ -565,7 +569,7 @@ function viewCheck() {
 }
 
 function slotSheet(id) {
-  const sl = state.slots[id], pm = plants(), p = pm[sl.plant], F = speedNow().f, m = milestones(sl, p, F), d = today();
+  const sl = state.slots[id], pm = plants(), p = pm[sl.plant], F = p ? speedNow().forPlant(p.id) : undefined, m = milestones(sl, p, F), d = today();
   const opts = [['', 'Empty slot'], ...allPlants(state.custom).map(x => [x.id, `${x.name}${x.fit === 1 ? ' (poor match)' : ''}`])];
   const df = (key, label, help) => field({ id: `s-${key}`, label, type: 'date', path: `slots.${id}.${key}`, value: sl[key], max: addDays(d, 365), help });
   const st = stageOf(sl, p, d, F);
@@ -742,3 +746,13 @@ function handleImport() {
 }
 if (!handleImport()) render();
 syncNow();
+// Refresh the Growstuff medians for plants in the tray about once a month. Failures are ignored (the bundled numbers stay).
+(async () => {
+  const ids = [...new Set(SLOT_IDS.map(i => state.slots[i].plant).filter(id => id && GS_NAME[id]))];
+  const old = id => !state.growstuff?.[id] || Date.now() - Date.parse(state.growstuff[id].at) > 30 * 864e5;
+  let changed = false;
+  for (const id of ids.filter(old)) {
+    try { const g = await fetchGrowstuff(id); if (g) { (state.growstuff ??= {})[id] = { ...g, at: new Date().toISOString() }; changed = true; } } catch { /* offline */ }
+  }
+  if (changed) { persist(); if (!document.activeElement?.matches?.('input,select,textarea')) render(); }
+})();

@@ -1,6 +1,7 @@
 // Turns "what is planted where, and when" into dated tasks. Pure functions, no DOM.
 import { addDays, diffDays, round } from './util.js';
-import { sowText, short, PROBLEMS } from './plants.js';
+import { sowText, short, PROBLEMS, familyOf } from './plants.js';
+import { gsDays } from './growstuff.js';
 import { waterTargets, layers, geo } from './geometry.js';
 
 export const CATS = {
@@ -40,13 +41,16 @@ export function milestones(slot, p, f = DEFAULT_GROWTH) {
   return { S, sprout, tl, ro, flower, harvest, end, shape, f, sproutFrom: addDays(S, p.germ[0]), sproutBy: addDays(S, p.germ[1]) };
 }
 
-// Learns how much slower (or faster) than the packet times plants grow in this tray.
-// Each plant gives one ratio: (real days from true leaves to harvest) / (packet days for the same stretch).
-// A recorded first harvest gives the exact ratio. A "not ready yet" gives a lower bound (ready at least a week later).
-// The median over all plants is used, so one odd plant does not throw the plan off.
+// Learns how much longer than the packet time each plant takes, from seedling to first harvest.
+// Every plant type gets its own factor, a weighted mean (in log space, as factors multiply) of:
+//   your own harvests of that plant (strongest), harvests of related plants, harvests of any plant,
+//   the Growstuff gardeners' median for that plant, and the starting value.
+// A recorded harvest or "ready" counts fully; a "not ready yet" counts half (it is only a lower bound).
+// With a few of your own harvests, your data outweighs everything else.
 export function growthSpeed(state, plants, today) {
   const s = state.settings || {};
-  const manual = Number(s.growthFactor) > 0 ? Number(s.growthFactor) : DEFAULT_GROWTH;
+  const start = Number(s.growthFactor) > 0 ? Number(s.growthFactor) : DEFAULT_GROWTH;
+  const manual = s.growthMode === 'manual';
   const obs = [];
   for (const id of SLOT_IDS) {
     const slot = state.slots[id], p = plants[slot?.plant];
@@ -59,13 +63,32 @@ export function growthSpeed(state, plants, today) {
     else if (p.flower && slot.flowers) { r = diffDays(slot.flowers, tl) / base; exact = true; }
     // Only a press after the packet time says anything about speed.
     else if (slot.notReady && diffDays(slot.notReady, tl) >= base) r = diffDays(addDays(slot.notReady, 7), tl) / base;
-    if (r != null && isFinite(r)) obs.push({ id, plant: p.name, r: Math.min(4, Math.max(0.5, r)), exact });
+    if (r != null && isFinite(r)) obs.push({ id, pid: p.id, plant: p.name, r: Math.min(5, Math.max(0.5, r)), exact });
   }
-  if (s.growthMode === 'manual' || !obs.length) return { f: manual, obs, learned: false };
-  const sorted = obs.map(o => o.r).sort((x, y) => x - y), mid = sorted.length >> 1;
-  let f = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-  if (obs.length < 3) f = (f * obs.length + manual * (3 - obs.length)) / 3; // little data: blend with the starting value
-  return { f: Math.round(f * 100) / 100, obs, learned: true };
+  const gsRatio = id => {
+    const p = plants[id], h = gsDays(state, id);
+    if (!p || !h || p.cut === 'fruit') return null;
+    const r = (h - p.trueLeaves) / (p.harvest - p.trueLeaves);
+    return r >= 0.6 && r <= 5 ? r : null;   // ignore medians that are clearly off (too few records, other growing method)
+  };
+  const cache = {};
+  const parts = id => {
+    const fam = familyOf(id), out = [{ r: start, w: 1, from: 'start' }], g = gsRatio(id);
+    if (g) out.push({ r: g, w: 1, from: 'growstuff' });
+    for (const o of obs) {
+      const rel = o.pid === id ? 3 : fam != null && familyOf(o.pid) === fam ? 1.5 : 0.5;
+      out.push({ r: o.r, w: rel * (o.exact ? 1 : 0.5), from: o.pid === id ? 'own' : rel > 1 ? 'family' : 'other' });
+    }
+    return out;
+  };
+  const forPlant = id => {
+    if (manual || !plants[id]) return start;
+    if (cache[id]) return cache[id];
+    const ps = parts(id), f = Math.exp(ps.reduce((a, x) => a + x.w * Math.log(x.r), 0) / ps.reduce((a, x) => a + x.w, 0));
+    return (cache[id] = Math.round(f * 100) / 100);
+  };
+  const all = obs.length ? Math.exp(obs.reduce((a, o) => a + Math.log(o.r), 0) / obs.length) : start;
+  return { f: manual ? start : Math.round(all * 100) / 100, forPlant, parts, gsRatio, obs, start, manual, learned: !manual && obs.length > 0 };
 }
 
 export const STAGES = [
@@ -105,11 +128,11 @@ export function doseText(s, strength) {
 
 export function buildSchedule(state, plants, today) {
   const s = state.settings, wt = waterTargets(s);
-  const speed = growthSpeed(state, plants, today), F = speed.f;
+  const speed = growthSpeed(state, plants, today);
   const tasks = [], warnings = [];
   const add = t => tasks.push(t);
   const active = SLOT_IDS.map(id => ({ id, slot: state.slots[id], p: plants[state.slots[id]?.plant] }))
-    .filter(x => x.p && x.slot.sown).map(x => ({ ...x, m: milestones(x.slot, x.p, F) }));
+    .filter(x => x.p && x.slot.sown).map(x => ({ ...x, m: milestones(x.slot, x.p, speed.forPlant(x.p.id)) }));
   const end = addDays(today, HORIZON);
   if (!active.length) return { tasks, warnings, tank: null, speed };
 

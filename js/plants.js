@@ -177,6 +177,8 @@ const GROUPS = [
   [['nasturtium'], ['aphids', 'leggy', 'yellow-lower']],
   [['mint', 'lemon-balm', 'oregano', 'marjoram', 'thyme', 'sage', 'rosemary', 'savory', 'rau-ram'], ['woody', 'wilting', 'root-rot', 'flower-buds']],
 ];
+// Plant families, used to share what one plant teaches with its relatives.
+export const familyOf = id => { const i = GROUPS.findIndex(([ids]) => ids.includes(id)); return i < 0 ? null : i; };
 const GENERAL = ['yellow-lower', 'pale', 'brown-tips', 'wilting', 'leggy', 'slow', 'root-rot', 'algae', 'mould', 'gnats', 'aphids', 'damping'];
 // Problems typical for this plant first, then the general ones.
 export function problemsFor(p) {
