@@ -1,7 +1,7 @@
 // Turns "what is planted where, and when" into dated tasks. Pure functions, no DOM.
 import { addDays, diffDays, round } from './util.js';
-import { sowText, short, PROBLEMS, familyOf } from './plants.js';
-import { gsDays } from './growstuff.js';
+import { sowText, short, PROBLEMS } from './plants.js';
+import { learnModel, packetDays, DEFAULT_GROWTH } from './learn.js';
 import { waterTargets, layers, geo } from './geometry.js';
 
 export const CATS = {
@@ -15,80 +15,47 @@ export const CATS = {
 export const SLOT_IDS = ['A1', 'A2', 'A3', 'A4', 'B1', 'B2', 'B3', 'C1', 'C2', 'C3', 'C4'];
 export const HORIZON = 140;
 
-// Sprouting and the first true leaves follow the packet times (they matched real plants well).
-// Growing from seedling to harvest size depends on light and warmth, so that part is stretched by
-// the growth factor f, which the app learns from your own harvests (see growthSpeed below).
-export const DEFAULT_GROWTH = 1.8;
+// Stage durations come from learnModel (js/learn.js): learned per plant from your results.
+// A plain number instead is the fixed factor of manual mode: packet times, seedling to harvest stretched by it.
+export { DEFAULT_GROWTH };
 const tlOf = (slot, p) => {
   const germMid = Math.round((p.germ[0] + p.germ[1]) / 2);
-  const sprout = slot.sprouted || addDays(slot.sown, germMid);
   return slot.trueLeaves || (slot.sprouted ? addDays(slot.sprouted, Math.max(3, p.trueLeaves - germMid)) : addDays(slot.sown, p.trueLeaves));
 };
-export function milestones(slot, p, f = DEFAULT_GROWTH) {
+
+export function milestones(slot, p, est = DEFAULT_GROWTH) {
   if (!slot || !slot.sown || !p) return null;
-  const S = slot.sown;
+  const S = slot.sown, fruit = p.cut === 'fruit' && p.flower;
   const germMid = Math.round((p.germ[0] + p.germ[1]) / 2);
-  const sprout = slot.sprouted || addDays(S, germMid);
-  const tl = tlOf(slot, p);
-  const ro = slot.rootsOut || addDays(tl, Math.max(2, p.roots - p.trueLeaves));
+  const learned = est && typeof est === 'object';
+  const f = learned ? est.harvest.d / packetDays(p).harvest : est;
   const grow = n => Math.round(Math.max(1, n) * f);
-  const flower = p.flower ? (slot.flowers || addDays(tl, grow(p.flower - p.trueLeaves))) : null;
-  let harvest = slot.firstHarvest || slot.ready || (p.cut === 'fruit' && flower ? addDays(flower, p.harvest - p.flower) : addDays(tl, grow(p.harvest - p.trueLeaves)));
+  const sprout = slot.sprouted || addDays(S, learned && p.start === 'seed' ? est.sprout.d : germMid);
+  const tl = learned ? (slot.trueLeaves || addDays(sprout, est.leaves.d)) : tlOf(slot, p);
+  const ro = slot.rootsOut || addDays(tl, Math.max(2, p.roots - p.trueLeaves));
+  const hd = learned ? est.harvest.d : grow((fruit ? p.flower : p.harvest) - p.trueLeaves);
+  const flower = p.flower ? (slot.flowers || addDays(tl, learned && fruit ? hd : grow(p.flower - p.trueLeaves))) : null;
+  const done = slot.firstHarvest || slot.ready;
+  let harvest = done || (fruit && flower ? addDays(flower, p.harvest - p.flower) : addDays(tl, hd));
   // "Not ready yet" pushes this plant's first harvest at least a week past the day it was pressed.
-  if (!slot.firstHarvest && !slot.ready && slot.notReady && harvest < addDays(slot.notReady, 7)) harvest = addDays(slot.notReady, 7);
-  const end = slot.endSeen || (p.life ? addDays(harvest, grow(p.life - p.harvest)) : null);
+  if (!done && slot.notReady && harvest < addDays(slot.notReady, 7)) harvest = addDays(slot.notReady, 7);
+  const lifeD = learned ? est.life?.d : (p.life ? grow(p.life - p.harvest) : null);
+  const end = slot.endSeen || (lifeD ? addDays(harvest, lifeD) : null);
   const shape = p.shape ? addDays(tl, grow(p.shape - p.trueLeaves)) : null;
-  return { S, sprout, tl, ro, flower, harvest, end, shape, f, sproutFrom: addDays(S, p.germ[0]), sproutBy: addDays(S, p.germ[1]) };
+  const range = learned && !done && !fruit && !slot.notReady ? [addDays(tl, est.harvest.lo), addDays(tl, est.harvest.hi)] : [null, null];
+  return { S, sprout, tl, ro, flower, harvest, end, shape, f, harvestFrom: range[0], harvestTo: range[1], sproutFrom: addDays(S, p.germ[0]), sproutBy: addDays(S, p.germ[1]) };
 }
 
-// Learns how much longer than the packet time each plant takes, from seedling to first harvest.
-// Every plant type gets its own factor, a weighted mean (in log space, as factors multiply) of:
-//   your own harvests of that plant (strongest), harvests of related plants, harvests of any plant,
-//   the Growstuff gardeners' median for that plant, and the starting value.
-// A recorded harvest or "ready" counts fully; a "not ready yet" counts half (it is only a lower bound).
-// With a few of your own harvests, your data outweighs everything else.
-export function growthSpeed(state, plants, today) {
-  const s = state.settings || {};
-  const start = Number(s.growthFactor) > 0 ? Number(s.growthFactor) : DEFAULT_GROWTH;
-  const manual = s.growthMode === 'manual';
-  const obs = [];
-  for (const id of SLOT_IDS) {
-    const slot = state.slots[id], p = plants[slot?.plant];
-    if (!p || !slot.sown) continue;
-    const tl = tlOf(slot, p);
-    const base = p.cut === 'fruit' && p.flower && !slot.firstHarvest ? p.flower - p.trueLeaves : p.harvest - p.trueLeaves;
-    if (base < 5) continue;
-    let r = null, exact = false;
-    if (slot.firstHarvest || slot.ready) { r = diffDays(slot.firstHarvest || slot.ready, tl) / base; exact = true; }
-    else if (p.flower && slot.flowers) { r = diffDays(slot.flowers, tl) / base; exact = true; }
-    // Only a press after the packet time says anything about speed.
-    else if (slot.notReady && diffDays(slot.notReady, tl) >= base) r = diffDays(addDays(slot.notReady, 7), tl) / base;
-    if (r != null && isFinite(r)) obs.push({ id, pid: p.id, plant: p.name, r: Math.min(5, Math.max(0.5, r)), exact });
+// Typical day numbers (days after sowing) for a plant with these durations.
+export function plantDays(p, est) {
+  if (typeof est !== 'object' || !est) {
+    const f = est || DEFAULT_GROWTH, fruit = p.cut === 'fruit' && p.flower;
+    const harvest = Math.round(fruit ? p.trueLeaves + (p.flower - p.trueLeaves) * f + (p.harvest - p.flower) : p.trueLeaves + (p.harvest - p.trueLeaves) * f);
+    return { tl: p.trueLeaves, harvest, harvestLo: null, harvestHi: null, end: p.life ? Math.round(harvest + (p.life - p.harvest) * f) : null };
   }
-  const gsRatio = id => {
-    const p = plants[id], h = gsDays(state, id);
-    if (!p || !h || p.cut === 'fruit') return null;
-    const r = (h - p.trueLeaves) / (p.harvest - p.trueLeaves);
-    return r >= 0.6 && r <= 5 ? r : null;   // ignore medians that are clearly off (too few records, other growing method)
-  };
-  const cache = {};
-  const parts = id => {
-    const fam = familyOf(id), out = [{ r: start, w: 1, from: 'start' }], g = gsRatio(id);
-    if (g) out.push({ r: g, w: 1, from: 'growstuff' });
-    for (const o of obs) {
-      const rel = o.pid === id ? 3 : fam != null && familyOf(o.pid) === fam ? 1.5 : 0.5;
-      out.push({ r: o.r, w: rel * (o.exact ? 1 : 0.5), from: o.pid === id ? 'own' : rel > 1 ? 'family' : 'other' });
-    }
-    return out;
-  };
-  const forPlant = id => {
-    if (manual || !plants[id]) return start;
-    if (cache[id]) return cache[id];
-    const ps = parts(id), f = Math.exp(ps.reduce((a, x) => a + x.w * Math.log(x.r), 0) / ps.reduce((a, x) => a + x.w, 0));
-    return (cache[id] = Math.round(f * 100) / 100);
-  };
-  const all = obs.length ? Math.exp(obs.reduce((a, o) => a + Math.log(o.r), 0) / obs.length) : start;
-  return { f: manual ? start : Math.round(all * 100) / 100, forPlant, parts, gsRatio, obs, start, manual, learned: !manual && obs.length > 0 };
+  const fruit = p.cut === 'fruit' && p.flower, tl = (p.start === 'seed' ? est.sprout.d : 0) + est.leaves.d, rip = fruit ? p.harvest - p.flower : 0;
+  const harvest = tl + est.harvest.d + rip;
+  return { tl, harvest, harvestLo: tl + est.harvest.lo + rip, harvestHi: tl + est.harvest.hi + rip, end: est.life ? harvest + est.life.d : null };
 }
 
 export const STAGES = [
@@ -128,7 +95,7 @@ export function doseText(s, strength) {
 
 export function buildSchedule(state, plants, today) {
   const s = state.settings, wt = waterTargets(s);
-  const speed = growthSpeed(state, plants, today);
+  const speed = learnModel(state, plants);
   const tasks = [], warnings = [];
   const add = t => tasks.push(t);
   const active = SLOT_IDS.map(id => ({ id, slot: state.slots[id], p: plants[state.slots[id]?.plant] }))

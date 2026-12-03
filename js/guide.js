@@ -2,7 +2,8 @@
 import { geo, layers, waterTargets } from './geometry.js';
 import { crossSection, cutGlyph } from './diagrams.js';
 import { sowText, short } from './plants.js';
-import { milestones, growthSpeed, SLOT_IDS } from './schedule.js';
+import { milestones, plantDays, SLOT_IDS } from './schedule.js';
+import { learnModel } from './learn.js';
 import { round, esc, fmt, today } from './util.js';
 
 const sec = (title, body, open = false) => `<details class="card guide" ${open ? 'open' : ''}><summary><h2>${title}</h2></summary>${body}</details>`;
@@ -10,7 +11,7 @@ const table = (head, rows) => `<div class="tablewrap"><table><thead><tr>${head.m
 const list = a => (a.length <= 1 ? a.join('') : `${a.slice(0, -1).join(', ')} and ${a[a.length - 1]}`);
 
 export function viewGuide(state, plants) {
-  const s = state.settings, g = geo(s), wt = waterTargets(s), d = today(), SP = growthSpeed(state, plants, d), FF = id => SP.forPlant(id);
+  const s = state.settings, g = geo(s), wt = waterTargets(s), d = today(), SP = learnModel(state, plants), FF = id => SP.forPlant(id);
   const chosen = SLOT_IDS.map(id => ({ id, slot: state.slots[id], p: plants[state.slots[id].plant] })).filter(x => x.p);
   // one entry per plant kind, with the slots it sits in
   const kinds = [...new Map(chosen.map(x => [x.p.id, x.p])).values()].map(p => ({ p, slots: chosen.filter(x => x.p.id === p.id).map(x => x.id) }));

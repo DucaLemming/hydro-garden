@@ -1,12 +1,13 @@
 import { load, save, defaults, emptySlot, encode, decode, normalise } from './store.js';
 import { geo, layers, waterTargets, DEFAULT_SETTINGS } from './geometry.js';
 import { allPlants, plantMap, CATS as PLANT_CATS, START_LABEL, sowText, short, PROBLEMS, problemsFor } from './plants.js';
-import { buildSchedule, milestones, stageOf, doseText, growthSpeed, DEFAULT_GROWTH, STAGES, STAGE_LABEL, CATS, SLOT_IDS } from './schedule.js';
+import { buildSchedule, milestones, stageOf, doseText, plantDays, DEFAULT_GROWTH, STAGES, STAGE_LABEL, CATS, SLOT_IDS } from './schedule.js';
 import { calendarItems, toICS } from './ics.js';
 import { sync, hasToken, hash } from './gcal.js';
 import { crossSection, gauge, cutGlyph } from './diagrams.js';
 import { today, addDays, diffDays, fmt, fmtLong, round, esc } from './util.js';
 import { viewGuide } from './guide.js';
+import { learnModel, syncLearn } from './learn.js';
 import { GS_NAME, gsDays, fetchGrowstuff } from './growstuff.js';
 import { loadCfg, saveCfg, reconcile, pull, readJson, repoFromLocation, BRANCH } from './ghsync.js';
 
@@ -17,8 +18,8 @@ const ui = { add: {}, sheet: null, cats: new Set(), showDone: false, q: '', sync
 const $ = sel => document.querySelector(sel);
 const plants = () => plantMap(state.custom);
 const sched = () => buildSchedule(state, plants(), today());
-const speedNow = () => growthSpeed(state, plants(), today());
-const persist = () => { state.updatedAt = Date.now(); save(state); schedulePush(); scheduleCal(); };
+const speedNow = () => learnModel(state, plants());
+const persist = () => { syncLearn(state, plants()); state.updatedAt = Date.now(); save(state); schedulePush(); scheduleCal(); };
 
 // ---------- keeping Google Calendar in step with the plan ----------
 // What was last sent is remembered per reminder, so a ticked or shifted task shows up as "out of date".
@@ -629,6 +630,7 @@ const actions = {
     if (act === 'done') state.done[id] = d;
     else if (act.startsWith('observe:')) { const k = act.slice(8); if (!state.slots[slot][k]) state.slots[slot][k] = d; state.done[id] = d; }
     else if (act.startsWith('snooze:')) state.snooze[id] = addDays(d, Number(act.slice(7)));
+    if (slot && /^(snooze:|done$)/.test(act)) { const k = /:(sprout:|noshow$)/.test(id) ? 'sprout' : /:(tl|thin)$/.test(id) ? 'leaves' : /:end$/.test(id) ? 'life' : null; if (k) (state.slots[slot].notYet ??= {})[k] = d; }
     else if (act === 'notready') state.slots[slot].notReady = d;
     else if (act === 'sown') { state.slots[slot].sown = d; state.done[id] = d; state.done[`${slot}:${d}:sow`] = d; }
     else if (act === 'shiftsow') state.slots[slot].sown = addDays(d, 1);

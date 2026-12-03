@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { deriveRuns, syncLearn, learnModel } from '../js/learn.js';
 import { DEFAULT_SETTINGS, geo, layers, waterTargets, mark } from '../js/geometry.js';
 import { PLANTS, plantMap } from '../js/plants.js';
-import { buildSchedule, milestones, growthSpeed, stageOf, DEFAULT_GROWTH, SLOT_IDS } from '../js/schedule.js';
+import { buildSchedule, milestones, plantDays, stageOf, DEFAULT_GROWTH, SLOT_IDS } from '../js/schedule.js';
 import { problemsFor, PROBLEMS } from '../js/plants.js';
 import { calendarItems, toICS } from '../js/ics.js';
 import { CATS } from '../js/schedule.js';
@@ -59,26 +59,25 @@ console.log(sch.tasks.slice(0, 60).map(t => `${t.date} ${t.cat.padEnd(7)} ${t.ti
   assert.equal(sl.filter(t => t.date <= later).length, 1, 'only the latest past check stays');
   const st4 = structuredClone(state); st4.slots.C1.sprouted = addDays(today, 8);
   assert.equal(buildSchedule(st4, pm, today).tasks.filter(t => t.id.startsWith(cid)).length, 0, 'recording sprouts ends the checks'); }
-// growth speed learns from harvests and "not ready yet"
-{ const base = structuredClone(state);
-  assert.equal(growthSpeed(base, pm, today).f, DEFAULT_GROWTH);
-  const r = pm.rocket, tl = milestones(base.slots.C3, r).tl;
-  const st5 = structuredClone(base);   // three plants harvested at 2.5x the packet time
-  for (const id of ['C2', 'C3', 'C4']) { const p = pm[st5.slots[id].plant]; st5.slots[id].firstHarvest = addDays(milestones(st5.slots[id], p).tl, Math.round((p.harvest - p.trueLeaves) * 2.5)); }
-  const g5 = growthSpeed(st5, pm, today); assert.ok(g5.learned && Math.abs(g5.f - 2.5) < 0.15, `learned ${g5.f}`);
-  // the learned speed moves the other plants' harvest later
-  const hA = s => buildSchedule(s, pm, today).tasks.find(t => t.id.startsWith(`A2:${today}:harvest:`)).date;
-  assert.ok(hA(st5) > hA(base), 'others shift later');
-  // not ready yet pushes that plant a week on from the press
+// learned durations drive the schedule
+{ const base = structuredClone(state), M = learnModel(base, pm), r = pm.rocket;
+  assert.ok(sch.tasks.every(t => /^\d{4}-\d\d-\d\d$/.test(t.date)), 'no broken dates');
+  const est = { sprout: { d: 4 }, leaves: { d: 9 }, harvest: { d: 50 }, life: { d: 60 } };
+  const m = milestones(base.slots.C3, r, est);
+  assert.equal(m.harvest, addDays(m.tl, 50)); assert.equal(m.tl, addDays(today, 13)); assert.equal(m.end, addDays(m.harvest, 60));
+  const old = milestones(base.slots.C3, r, 1.8); assert.equal(old.harvest, addDays(old.tl, Math.round((r.harvest - r.trueLeaves) * 1.8)), 'manual factor kept');
+  assert.equal(plantDays(r, est).harvest, 4 + 9 + 50);
+  // harvests of other lettuces move the lettuce harvest task later
+  const st5 = structuredClone(base); st5.learn = [40, 42, 45].map((d, i) => ({ p: 'lettuce', s: 'harvest', d: d + 30, min: false, at: '2026-10-01', run: `Z@${i}` }));
+  const hC = s => buildSchedule(s, pm, today).tasks.find(t => t.id.startsWith(`C2:${today}:harvest:`)).date;
+  assert.ok(hC(st5) > hC(base), 'learned lettuce shifts later');
   const st6 = structuredClone(base), press = addDays(today, 40); st6.slots.C3.notReady = press;
-  assert.ok(milestones(st6.slots.C3, r).harvest >= addDays(press, 7));
-  assert.ok(growthSpeed(st6, pm, today).learned && growthSpeed(st6, pm, today).f > DEFAULT_GROWTH, 'late not-ready slows the plan');
-  const st8 = structuredClone(base); st8.slots.C3.notReady = addDays(today, 5); assert.equal(growthSpeed(st8, pm, today).f, DEFAULT_GROWTH, 'early press is ignored');
-  // recording a harvest removes the first-harvest task for that slot
+  assert.ok(milestones(st6.slots.C3, r, M.forPlant('rocket')).harvest >= addDays(press, 7), 'not ready pushes a week on');
   const st7 = structuredClone(base); st7.slots.C3.firstHarvest = addDays(today, 30);
   assert.ok(!buildSchedule(st7, pm, today).tasks.some(t => t.id.startsWith(`C3:${today}:harvest:`)));
-  // manual mode ignores observations
-  st5.settings.growthMode = 'manual'; st5.settings.growthFactor = 1.2; assert.equal(growthSpeed(st5, pm, today).f, 1.2); }
+  assert.ok(M.gsRatio('rocket') > 2 && M.gsRatio('curly-parsley') === null, 'growstuff ratio, absurd medians ignored');
+  const st10 = structuredClone(base); st10.growstuff = { rocket: { h: 30, at: '2026-12-01T00:00:00Z' } };
+  assert.ok(learnModel(st10, pm).forPlant('rocket').harvest.d < M.forPlant('rocket').harvest.d, 'refreshed growstuff used'); }
 // weekly check on Mondays, manual stage override, ready / end observations
 { const wk = sch.tasks.filter(t => t.id.startsWith('tank:weekly:'));
   assert.ok(wk.length >= 10 && wk.every(t => new Date(`${t.date}T12:00`).getDay() === 1), 'Monday checks');
@@ -90,21 +89,6 @@ console.log(sch.tasks.slice(0, 60).map(t => `${t.date} ${t.cat.padEnd(7)} ${t.ti
   sl.ready = addDays(today, 30); assert.equal(milestones(sl, r).harvest, sl.ready);
   sl.endSeen = addDays(today, 45); assert.equal(milestones(sl, r).end, sl.endSeen);
   for (const p of PLANTS) for (const k of [...problemsFor(p).own, ...problemsFor(p).general]) assert.ok(PROBLEMS[k], `${p.id}:${k}`); }
-// per-plant learning with Growstuff as a prior
-{ const base = structuredClone(state), sp0 = growthSpeed(base, pm, today);
-  assert.ok(sp0.gsRatio('rocket') > 2 && sp0.gsRatio('curly-parsley') === null, 'growstuff ratio, absurd medians ignored');
-  assert.ok(sp0.forPlant('rocket') > sp0.forPlant('lettuce'), 'growstuff makes rocket slower than lettuce before own data');
-  // two rocket harvests at 1.2x: rocket follows its own data; lettuce (other family) barely moves; pak choi (same family) moves more
-  const st9 = structuredClone(base); st9.slots.A4.plant = 'rocket';
-  for (const id of ['C3', 'A4']) { st9.slots[id].firstHarvest = addDays(milestones(st9.slots[id], pm.rocket).tl, Math.round((pm.rocket.harvest - pm.rocket.trueLeaves) * 1.2)); }
-  st9.slots.B2.plant = 'pak-choi';
-  const sp9 = growthSpeed(st9, pm, today);
-  assert.ok(Math.abs(sp9.forPlant('rocket') - 1.2) < 0.45 && sp9.forPlant('rocket') < sp0.forPlant('rocket'), `rocket ${sp9.forPlant('rocket')}`);
-  const dl = Math.abs(sp9.forPlant('lettuce') - sp0.forPlant('lettuce')), dp = Math.abs(sp9.forPlant('pak-choi') - sp0.forPlant('pak-choi'));
-  assert.ok(dp > dl, `family shares more (${dp} vs ${dl})`);
-  // the Growstuff refresh stored in state overrides the bundled number
-  const st10 = structuredClone(base); st10.growstuff = { rocket: { h: 30, at: '2026-12-01T00:00:00Z' } };
-  assert.ok(growthSpeed(st10, pm, today).forPlant('rocket') < sp0.forPlant('rocket')); }
 // Task 1: results log per plant
 { const st = structuredClone(state); st.learn = [];
   st.slots.C3 = { ...st.slots.C3, plant: 'rocket', sown: '2026-11-01', sprouted: '2026-11-04', trueLeaves: '2026-11-12', firstHarvest: '2026-12-10', ready: null, notReady: null, endSeen: null, notYet: {} };
