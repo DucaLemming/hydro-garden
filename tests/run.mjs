@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { DEFAULT_SETTINGS, geo, layers, waterTargets, mark } from '../js/geometry.js';
 import { PLANTS, plantMap } from '../js/plants.js';
-import { buildSchedule, milestones, growthSpeed, DEFAULT_GROWTH, SLOT_IDS } from '../js/schedule.js';
+import { buildSchedule, milestones, growthSpeed, stageOf, DEFAULT_GROWTH, SLOT_IDS } from '../js/schedule.js';
+import { problemsFor, PROBLEMS } from '../js/plants.js';
 import { calendarItems, toICS } from '../js/ics.js';
 import { CATS } from '../js/schedule.js';
 import { addDays, diffDays } from '../js/util.js';
@@ -77,6 +78,17 @@ console.log(sch.tasks.slice(0, 60).map(t => `${t.date} ${t.cat.padEnd(7)} ${t.ti
   assert.ok(!buildSchedule(st7, pm, today).tasks.some(t => t.id.startsWith(`C3:${today}:harvest:`)));
   // manual mode ignores observations
   st5.settings.growthMode = 'manual'; st5.settings.growthFactor = 1.2; assert.equal(growthSpeed(st5, pm, today).f, 1.2); }
+// weekly check on Mondays, manual stage override, ready / end observations
+{ const wk = sch.tasks.filter(t => t.id.startsWith('tank:weekly:'));
+  assert.ok(wk.length >= 10 && wk.every(t => new Date(`${t.date}T12:00`).getDay() === 1), 'Monday checks');
+  const r = pm.rocket, sl = structuredClone(state.slots.C3), d = addDays(today, 40);
+  assert.equal(stageOf(sl, r, d).key, 'germ', 'no sprouts recorded stays germinating'); sl.sprouted = addDays(today, 3);
+  assert.equal(stageOf(sl, r, d).key, 'harvest');
+  sl.log = [{ date: d, stage: 'grow', problems: [], note: '' }];
+  const o = stageOf(sl, r, d); assert.ok(o.key === 'grow' && o.manual, 'manual wins');
+  sl.ready = addDays(today, 30); assert.equal(milestones(sl, r).harvest, sl.ready);
+  sl.endSeen = addDays(today, 45); assert.equal(milestones(sl, r).end, sl.endSeen);
+  for (const p of PLANTS) for (const k of [...problemsFor(p).own, ...problemsFor(p).general]) assert.ok(PROBLEMS[k], `${p.id}:${k}`); }
 console.log('ALL TESTS PASSED');
 
 // --- Google Calendar sync against a fake API

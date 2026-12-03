@@ -134,3 +134,53 @@ export function sowText(p) {
   const d = p.depth === 0 ? 'on the surface, pressed on lightly, not covered' : `${p.depth} mm deep, hole pinched shut`;
   return `${n} ${p.seedUnit || 'seeds'}, ${d}`;
 }
+
+// ---------- common problems, for the weekly check and the slot log ----------
+// [label, what it usually means and what to do, effect on the plan]
+export const PROBLEMS = {
+  'yellow-lower': ['Lower leaves turn yellow', 'Usually hungry. Go one fertilizer step up at the next water task.'],
+  'pale': ['Pale or light green all over', 'Too little light or fertilizer. Lamp 10 to 15 cm above the leaves, check the dose.'],
+  'brown-tips': ['Brown, crispy leaf tips', 'Too much fertilizer. Do a water change with plain water, then go one step down.'],
+  'wilting': ['Leaves hang down, limp', 'Roots are dry or rotting. Check that the water reaches the roots and smell them.'],
+  'leggy': ['Long, thin, leaning stems', 'The lamp is too far away. Lower it to 10 to 15 cm above the leaves.'],
+  'slow': ['Hardly growing', 'Too cold or too little light. Check the room temperature and the 16 h timer.'],
+  'root-rot': ['Brown, slimy or smelly roots', 'No air at the roots. Lower the water level, change the water, cut off mushy roots.'],
+  'algae': ['Green film on plug or pebbles', 'Light reaches the wet plug. Cover the plug top with pebbles.'],
+  'mould': ['White fluff on the plug', 'Too humid. Take the lid off or lift it for a few hours a day.'],
+  'damping': ['Seedling fell over at the base', 'Damping off. Remove the fallen seedling, keep the plug top less soggy.'],
+  'gnats': ['Tiny black flies around the plant', 'Fungus gnats. Cover the plug top with pebbles, hang a yellow sticky trap.'],
+  'aphids': ['Small green or black insects on leaves', 'Aphids. Rinse the leaves under the tap, check the undersides every few days.'],
+  'no-sprout': ['Nothing came up', 'Seeds did not sprout. Re-sow with a fresh plug, check depth and water contact.'],
+  'bolting': ['Shoots up, flowers, leaves turn bitter', 'End of life, sped up by long days. Harvest what is left and re-sow.', 'end'],
+  'flower-buds': ['Flower buds at the tips', 'Pinch them off so the plant keeps making leaves.'],
+  'black-spots': ['Black or brown spots on leaves', 'Cold damage or water sitting on leaves. Keep it above 15 °C and the leaves dry.'],
+  'tipburn': ['Brown edges on the young inner leaves', 'Too warm or too little air movement. Move it away from heat.'],
+  'holes': ['Small holes in the leaves', 'Flea beetles or aphids. Check the leaf undersides and rinse them.'],
+  'yellow-outer': ['Outer stems turn yellow', 'Normal ageing. Cut the outer stems off at the base.'],
+  'yellow-tips': ['Yellow or brown blade tips', 'Hungry or too dry. Check the fertilizer dose and cut the tips back.'],
+  'flopping': ['Blades flop over', 'Too long or too little light. Cut back by half, lamp closer.'],
+  'flower-drop': ['Flowers drop without fruit', 'Not pollinated or too cold. Brush every open flower daily, warmer spot.'],
+  'leaf-curl': ['Leaves curl', 'Lamp too close and hot, or aphids underneath. Raise the lamp, check the undersides.'],
+  'purple': ['Purple tinge on leaves or stems', 'Too cold at the roots. Move the tray away from the window.'],
+  'woody': ['Stems turn woody', 'Normal with age. Cut back to fresh green growth.'],
+  'soft-base': ['Clove or bulb turns soft', 'It is spent or rotting. Replace it.', 'end'],
+};
+const GROUPS = [
+  [['basil', 'bush-basil', 'thai-basil'], ['flower-buds', 'black-spots', 'leggy', 'wilting', 'yellow-lower']],
+  [['lettuce', 'mini-romaine', 'butterhead', 'spinach', 'lambs-lettuce', 'sorrel'], ['bolting', 'tipburn', 'yellow-lower', 'wilting', 'aphids']],
+  [['rocket', 'mizuna', 'mustard', 'pak-choi', 'tatsoi', 'kale', 'cress', 'watercress', 'chard'], ['bolting', 'holes', 'leggy', 'yellow-lower', 'aphids']],
+  [['coriander', 'dill', 'chervil'], ['no-sprout', 'bolting', 'leggy', 'yellow-lower', 'damping']],
+  [['parsley', 'curly-parsley', 'leaf-celery'], ['no-sprout', 'yellow-outer', 'slow', 'yellow-lower', 'damping']],
+  [['chives', 'garlic-chives', 'spring-onion', 'spring-onion-root'], ['yellow-tips', 'flopping', 'slow', 'root-rot']],
+  [['garlic-greens'], ['soft-base', 'yellow-tips', 'flopping']],
+  [['chili', 'micro-tomato'], ['flower-drop', 'leaf-curl', 'purple', 'aphids', 'yellow-lower', 'leggy']],
+  [['nasturtium'], ['aphids', 'leggy', 'yellow-lower']],
+  [['mint', 'lemon-balm', 'oregano', 'marjoram', 'thyme', 'sage', 'rosemary', 'savory', 'rau-ram'], ['woody', 'wilting', 'root-rot', 'flower-buds']],
+];
+const GENERAL = ['yellow-lower', 'pale', 'brown-tips', 'wilting', 'leggy', 'slow', 'root-rot', 'algae', 'mould', 'gnats', 'aphids', 'damping'];
+// Problems typical for this plant first, then the general ones.
+export function problemsFor(p) {
+  const own = (GROUPS.find(([ids]) => ids.includes(p.id)) || [[], []])[1];
+  const gen = GENERAL.filter(k => !own.includes(k) && !(p.start !== 'seed' && (k === 'damping' || k === 'mould')));
+  return { own: own.filter(k => !(p.start !== 'seed' && k === 'no-sprout')), general: gen };
+}

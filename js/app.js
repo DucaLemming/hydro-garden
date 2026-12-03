@@ -1,7 +1,7 @@
 import { load, save, defaults, emptySlot, encode, decode, normalise } from './store.js';
 import { geo, layers, waterTargets, DEFAULT_SETTINGS } from './geometry.js';
-import { allPlants, plantMap, CATS as PLANT_CATS, START_LABEL, sowText, short } from './plants.js';
-import { buildSchedule, milestones, stageOf, doseText, growthSpeed, DEFAULT_GROWTH, CATS, SLOT_IDS } from './schedule.js';
+import { allPlants, plantMap, CATS as PLANT_CATS, START_LABEL, sowText, short, PROBLEMS, problemsFor } from './plants.js';
+import { buildSchedule, milestones, stageOf, doseText, growthSpeed, DEFAULT_GROWTH, STAGES, STAGE_LABEL, CATS, SLOT_IDS } from './schedule.js';
 import { calendarItems, toICS } from './ics.js';
 import { sync, hasToken, hash } from './gcal.js';
 import { crossSection, gauge, cutGlyph } from './diagrams.js';
@@ -173,7 +173,7 @@ function trayMap(compact = false) {
   const slot = id => {
     const sl = state.slots[id], p = pm[sl.plant], st = stageOf(sl, p, d, F);
     return `<button class="slot st-${st.key} ${p?.height === 'tall' ? 'tall' : ''}" data-action="open-slot" data-slot="${id}" aria-label="Slot ${id}: ${p ? esc(p.name) : 'empty'}, ${st.label}">
-      <span class="slot-id">${id}</span><span class="slot-name">${p ? esc(short(p)) : 'Empty'}</span><span class="slot-stage">${st.label}</span></button>`;
+      <span class="slot-id">${id}</span><span class="slot-name">${p ? esc(short(p)) : 'Empty'}</span><span class="slot-stage">${st.label}${st.manual ? ' ✓' : ''}</span></button>`;
   };
   const funnel = `<div class="funnel" aria-label="Funnel slit and fill indicator on the ${right ? 'right' : 'left'}"><span class="slit"></span><span class="ind"></span><span class="funnel-label">Funnel</span></div>`;
   return `<div class="tray ${compact ? 'compact' : ''}">
@@ -504,6 +504,66 @@ function growthCard() {
     </div></section>`;
 }
 
+// ---------- plant state: stage you see, problems, note ----------
+const ORDER = STAGES.map(s => s[0]);
+// Writes one log entry per plant and day, and turns what you saw into dates the plan understands.
+function applyState(id, entry) {
+  const sl = state.slots[id], p = plants()[sl.plant], d = today();
+  if (!p) return;
+  sl.log = (sl.log || []).filter(e => e.date !== d);
+  sl.log.push({ date: d, stage: entry.stage || null, problems: [...(entry.problems || [])], note: (entry.note || '').trim() });
+  sl.log = sl.log.slice(-200);
+  const st = entry.stage, i = ORDER.indexOf(st);
+  if (st) {
+    if (st === 'seedling' && p.start === 'seed' && !sl.sprouted) sl.sprouted = d;
+    if (st === 'young' && !sl.trueLeaves) { if (!sl.sprouted && p.start === 'seed') sl.sprouted = d; sl.trueLeaves = d; }
+    if (i < 4) {   // not ready to harvest yet
+      if (sl.ready) sl.ready = null;
+      const m = milestones(sl, p, speedNow().f);
+      if (m && !sl.firstHarvest && m.harvest <= addDays(d, 2)) sl.notReady = d;
+    }
+    if (st === 'harvest' && !sl.firstHarvest && !sl.ready) sl.ready = d;
+    if (i < 5 && sl.endSeen && !(entry.problems || []).some(k => PROBLEMS[k]?.[2] === 'end')) sl.endSeen = null;
+    if (st === 'end' && !sl.endSeen) sl.endSeen = d;
+  }
+  if ((entry.problems || []).some(k => PROBLEMS[k]?.[2] === 'end') && !sl.endSeen) sl.endSeen = d;
+}
+const draftFor = id => { const sl = state.slots[id], p = plants()[sl.plant], st = stageOf(sl, p, today(), speedNow().f), last = (sl.log || []).find(e => e.date === today()); return { slot: id, stage: last?.stage || (ORDER.includes(st.key) ? st.key : null), problems: last ? [...last.problems] : [], note: last?.note || '' }; };
+
+function stateEditor(dr) {
+  const p = plants()[state.slots[dr.slot].plant], pr = problemsFor(p);
+  const chip = k => `<button type="button" class="pchip ${dr.problems.includes(k) ? 'on' : ''}" data-action="pick-prob" data-k="${k}" aria-pressed="${dr.problems.includes(k)}">${esc(PROBLEMS[k][0])}</button>`;
+  return `<div class="editor">
+    <h3>Stage you see</h3>
+    <div class="stagepick" role="radiogroup" aria-label="Stage you see">${STAGES.filter(([k]) => !(k === 'germ' && p.start !== 'seed')).map(([k, l]) => `<button type="button" role="radio" aria-checked="${dr.stage === k}" class="spill ${dr.stage === k ? 'on' : ''}" data-action="pick-stage" data-k="${k}"><span class="sw st-${k}"></span>${l}</button>`).join('')}</div>
+    <h3>Problems <small>(tap all that apply)</small></h3>
+    <p class="note">Common for ${esc(short(p))}:</p><div class="chips">${pr.own.map(chip).join('') || '<span class="note">none listed</span>'}</div>
+    <details ${pr.general.some(k => dr.problems.includes(k)) ? 'open' : ''}><summary class="more">Other problems</summary><div class="chips">${pr.general.map(chip).join('')}</div></details>
+    ${dr.problems.length ? `<ul class="plain hints">${dr.problems.map(k => `<li><strong>${esc(PROBLEMS[k][0])}:</strong> ${esc(PROBLEMS[k][1])}</li>`).join('')}</ul>` : ''}
+    ${field({ id: `note-${dr.slot}`, label: 'Note', type: 'text', path: 'draft.note', value: dr.note, placeholder: 'e.g. two seedlings fell over', help: 'Anything you noticed, in your own words. Saved with today\'s date so you can trace what happened later. Optional.' })}
+  </div>`;
+}
+function stateHistory(sl) {
+  const log = (sl.log || []).slice().reverse();
+  if (!log.length) return '<p class="empty">No checks recorded yet.</p>';
+  return `<ul class="history">${log.map(e => `<li><span class="h-date">${fmt(e.date)}</span><span>${e.stage ? `<span class="sw st-${e.stage}"></span>${STAGE_LABEL[e.stage]}` : ''}${e.problems.length ? `<span class="h-probs">${e.problems.map(k => esc(PROBLEMS[k]?.[0] || k)).join(', ')}</span>` : ''}${e.note ? `<span class="h-note">${esc(e.note)}</span>` : ''}</span></li>`).join('')}</ul>`;
+}
+
+function viewCheck() {
+  const c = ui.check;
+  if (!c) return `<header class="view-head"><h1>Plant check</h1></header><section class="card"><p>No check running. Start it from the "Weekly plant check" task on the <a href="#/today">Today</a> page, or set a plant's stage in its slot on the <a href="#/tray">Tray</a>.</p></section>`;
+  const id = c.list[c.i], sl = state.slots[id], p = plants()[sl.plant], m = milestones(sl, p, speedNow().f), pred = stageOf({ ...sl, log: [] }, p, today(), speedNow().f), prev = (sl.log || []).filter(e => e.date < today()).slice(-1)[0];
+  ui.draft = c.drafts[id] ||= draftFor(id);
+  return `<header class="view-head"><h1>Weekly plant check</h1><p class="sub">Plant ${c.i + 1} of ${c.list.length}</p>
+    <div class="progress" aria-hidden="true"><span style="width:${(c.i / c.list.length) * 100}%"></span></div></header>
+  <section class="card check-card">
+    <h2>${id}: ${esc(p.name)}</h2>
+    <p class="note">Day ${diffDays(today(), m.S)} since ${p.start === 'seed' ? 'sowing' : 'planting'}. The plan expected: ${pred.label}.${prev ? ` Last check (${fmt(prev.date)}): ${prev.stage ? STAGE_LABEL[prev.stage] : 'no stage'}${prev.problems.length ? `, ${prev.problems.map(k => PROBLEMS[k]?.[0]).join(', ').toLowerCase()}` : ''}.` : ''}</p>
+    ${stateEditor(ui.draft)}
+    <div class="row checknav">${c.i ? '<button class="btn" data-action="check-back">Back</button>' : ''}<button class="btn primary" data-action="check-next">${c.i === c.list.length - 1 ? 'Save and finish' : 'Save and next plant'}</button></div>
+  </section>`;
+}
+
 function slotSheet(id) {
   const sl = state.slots[id], pm = plants(), p = pm[sl.plant], F = speedNow().f, m = milestones(sl, p, F), d = today();
   const opts = [['', 'Empty slot'], ...allPlants(state.custom).map(x => [x.id, `${x.name}${x.fit === 1 ? ' (poor match)' : ''}`])];
@@ -525,6 +585,10 @@ function slotSheet(id) {
       ${p.flower ? df('flowers', 'First flower open on', 'The day the first flower opened. Leave empty until it happens. The ripening date follows from it.') : ''}
       ${p.start === 'seed' ? field({ id: 's-saucer', label: 'Started in a saucer, not in the tray', type: 'checkbox', path: `slots.${id}.saucer`, value: sl.saucer, help: 'Tick this if the plug germinates outside the tray in a saucer of water, as recommended when you re-sow into a running tray. The tank level then ignores this plug.' }) : ''}
     </div></details>
+    ${sl.sown ? `<details class="dates state-box" ${ui.draft?.slot === id && ui.draft.touched ? 'open' : ''}><summary>Set the stage and note problems${st.manual ? ' (set by you)' : ''}</summary>
+      ${stateEditor(ui.draft?.slot === id ? ui.draft : (ui.draft = draftFor(id)))}
+      <div class="row"><button class="btn primary" data-action="state-save" data-slot="${id}">Save for today</button></div>
+      <h3>History</h3>${stateHistory(sl)}</details>` : ''}
     ${plantDetail(p)}
     <p><a href="#/plants/${p.id}" data-action="close-sheet-link">Open ${esc(p.name)} in the plant list</a></p>` : '<p class="empty">Choose a plant to see how to plant it.</p>'}
   </div>`;
@@ -536,7 +600,7 @@ const NAV = [['today', 'Today', 'M4 11l8-7 8 7v9h-5v-6H9v6H4z'], ['tray', 'Tray'
 function render() {
   const [, view = 'today', arg] = location.hash.split('/');
   const active = document.activeElement?.id;
-  const body = view === 'tray' ? viewTray() : view === 'plan' ? viewPlan() : view === 'plants' ? viewPlants(arg) : view === 'guide' ? viewGuide(state, plants(), field) : view === 'settings' ? viewSettings() : viewToday();
+  const body = view === 'check' ? viewCheck() : view === 'tray' ? viewTray() : view === 'plan' ? viewPlan() : view === 'plants' ? viewPlants(arg) : view === 'guide' ? viewGuide(state, plants(), field) : view === 'settings' ? viewSettings() : viewToday();
   const cur = NAV.some(n => n[0] === view) ? view : 'today';
   $('#app').innerHTML = `<nav class="nav" aria-label="Main"><a class="brand" href="#/today">Hydro Garden</a>${NAV.map(([k, l, d]) => `<a href="#/${k}" class="${k === cur ? 'on' : ''}" ${k === cur ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg><span>${l}</span></a>`).join('')}<div class="nav-foot">${syncBtn(false)}</div></nav>${syncBtn(true)}
   <main id="main" class="view-${cur}"><p class="warn" id="gh-banner" hidden></p>${body}</main>${ui.sheet ? slotSheet(ui.sheet) : ''}`;
@@ -544,6 +608,8 @@ function render() {
   paintGh();
   if (active) { const el = document.getElementById(active); if (el && el.focus) { el.focus({ preventScroll: true }); } }
 }
+
+function keepScroll(fn) { const sh = document.querySelector('.sheet'), y = sh ? sh.scrollTop : window.scrollY; fn(); const sh2 = document.querySelector('.sheet'); if (sh2) sh2.scrollTop = y; else window.scrollTo(0, y); }
 
 function download(name, text, type) {
   const a = document.createElement('a');
@@ -563,9 +629,17 @@ const actions = {
     else if (act === 'sown') { state.slots[slot].sown = d; state.done[id] = d; state.done[`${slot}:${d}:sow`] = d; }
     else if (act === 'shiftsow') state.slots[slot].sown = addDays(d, 1);
     else if (act === 'resow') { state.slots[slot] = { ...emptySlot(state.slots[slot].plant), sown: d }; state.done[id] = d; state.done[`${slot}:${d}:sow`] = d; }
+    else if (act === 'weekly') { const list = SLOT_IDS.filter(s => state.slots[s].plant && state.slots[s].sown && state.slots[s].sown <= d); if (!list.length) { state.done[id] = d; return commit(); } ui.check = { task: id, list, i: 0, drafts: {} }; location.hash = '#/check'; return; }
     else if (act === 'waterchange') { state.tankLastChange = d; state.tankStrength = Math.max(state.tankStrength || 0, Number(el.dataset.strength) || 0); state.done[id] = d; }
     commit();
   },
+  'pick-stage'(el) { if (!ui.draft) return; ui.draft.touched = true; ui.draft.stage = el.dataset.k; keepScroll(render); },
+  'pick-prob'(el) { if (!ui.draft) return; ui.draft.touched = true; const k = el.dataset.k, a = ui.draft.problems; ui.draft.problems = a.includes(k) ? a.filter(x => x !== k) : [...a, k]; keepScroll(render); },
+  'state-save'(el) { applyState(el.dataset.slot, ui.draft); ui.draft = null; commit(); },
+  'check-next'() { const c = ui.check; applyState(c.list[c.i], c.drafts[c.list[c.i]]); persist();
+    if (c.i < c.list.length - 1) { c.i++; render(); window.scrollTo(0, 0); return; }
+    state.done[c.task] = today(); ui.check = null; ui.draft = null; persist(); location.hash = '#/today'; },
+  'check-back'() { ui.check.i = Math.max(0, ui.check.i - 1); render(); window.scrollTo(0, 0); },
   'water-added'(el) {
     const id = el.dataset.id, l = parseFloat(ui.add[id]);
     if (!(l > 0)) { const f = el.closest('.task').querySelector('.field'); f.classList.add('open', 'invalid'); f.querySelector('input').focus(); return; }
@@ -577,8 +651,8 @@ const actions = {
   'water-none'(el) { state.tankStrength = Math.max(state.tankStrength || 0, Number(el.dataset.strength) || 0); state.done[el.dataset.id] = today(); commit(); },
   undo(el) { delete state.done[el.dataset.id]; commit(); },
   toggle(el) { if (el.checked) state.done[el.dataset.id] = today(); else delete state.done[el.dataset.id]; commit(); },
-  'open-slot'(el) { ui.sheet = el.dataset.slot; render(); document.querySelector('.sheet')?.scrollTo(0, 0); },
-  'close-sheet'() { ui.sheet = null; render(); },
+  'open-slot'(el) { ui.sheet = el.dataset.slot; ui.draft = null; render(); document.querySelector('.sheet')?.scrollTo(0, 0); },
+  'close-sheet'() { ui.sheet = null; ui.draft = null; render(); },
   'close-sheet-link'() { ui.sheet = null; },
   observe(el) { state.slots[el.dataset.slot][el.dataset.key] = today(); if (el.dataset.id) state.done[el.dataset.id] = today(); commit(); },
   'not-ready'(el) { state.slots[el.dataset.slot].notReady = today(); commit(); },
@@ -618,6 +692,7 @@ document.addEventListener('change', e => {
   if (el.dataset.action && actions[el.dataset.action]) return actions[el.dataset.action](el, e);
   const path = el.dataset.path; if (!path || path.startsWith('form.')) return;
   if (path.startsWith('wadd.')) { ui.add[path.slice(5)] = el.value; return; }
+  if (path === 'draft.note') { if (ui.draft) ui.draft.note = el.value; return; }
   if (!el.checkValidity()) { el.closest('.field')?.classList.add('open', 'invalid'); return; }
   let v = el.type === 'checkbox' ? el.checked : el.value;
   if (el.type === 'number') v = el.value === '' ? null : Number(el.value);
@@ -633,6 +708,7 @@ document.addEventListener('change', e => {
 document.addEventListener('input', e => {
   const el = e.target;
   if (el.id === 'plant-q') { ui.q = el.value; const pos = el.selectionStart; render(); const n = $('#plant-q'); n.focus(); n.setSelectionRange(pos, pos); }
+  if (el.dataset.path === 'draft.note') { if (ui.draft) ui.draft.note = el.value; return; }
   if (el.dataset.path?.startsWith('wadd.')) { ui.add[el.dataset.path.slice(5)] = el.value; const out = el.closest('.task')?.querySelector('.water-out'); if (out) out.innerHTML = fertText(Number(out.dataset.strength), parseFloat(el.value)); return; }
   if (el.id === 'calc-l') { ui.litres = el.value; const out = $('.calc-out'); if (out) out.innerHTML = fertText(Number(out.dataset.strength), parseFloat(el.value)); }
 });

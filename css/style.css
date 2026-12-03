@@ -223,3 +223,20 @@ details.dates { border: 1px solid var(--line); border-radius: 8px; padding: .6re
 .water-out, .task-fert { font-size: .95rem; margin: .45rem 0 .3rem; max-width: 62ch; }
 .done-line { font-size: .88rem; color: var(--muted); margin: .2rem 0 0; }
 .linkbtn { background: none; border: 0; padding: 0; color: var(--leaf); font: inherit; text-decoration: underline; cursor: pointer; }
+
+/* plant state editor */
+.stagepick, .chips { display: flex; flex-wrap: wrap; gap: .4rem; }
+.spill, .pchip { font: 600 .92rem var(--head); border: 1.5px solid var(--line); background: #fff; color: var(--ink); border-radius: 99px; padding: .45rem .8rem; min-height: 40px; cursor: pointer; display: inline-flex; align-items: center; }
+.spill .sw { margin-right: .4rem; }
+.spill.on { border-color: var(--leaf); background: #e3efe7; box-shadow: inset 0 0 0 1px var(--leaf); }
+.pchip.on { border-color: var(--danger); background: #fbe9e7; color: #8f2a22; }
+.editor h3 small { font: 400 .85rem var(--body); color: var(--muted); }
+.editor .note { margin: .1rem 0 .4rem; }
+summary.more { font: 600 .92rem var(--head); color: var(--leaf); cursor: pointer; margin: .6rem 0 .4rem; }
+.hints { margin: .7rem 0; background: #fff8ec; border-radius: 8px; padding: .6rem .8rem .6rem 1.6rem; }
+.editor .field { max-width: 520px; margin-top: .9rem; }
+.history { list-style: none; padding: 0; margin: 0; }
+.history li { display: grid; grid-template-columns: 92px 1fr; gap: .6rem; padding: .45rem 0; border-bottom: 1px solid var(--line); font-size: .93rem; }
+.h-date { color: var(--muted); font-weight: 600; } .h-probs { display: block; color: #8f2a22; } .h-note { display: block; color: var(--muted); font-style: italic; }
+.progress { height: 6px; background: var(--line); border-radius: 99px; margin-top: .7rem; max-width: 520px; overflow: hidden; } .progress span { display: block; height: 100%; background: var(--leaf); }
+.checknav { margin-top: 1.2rem; }

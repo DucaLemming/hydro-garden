@@ -1,6 +1,6 @@
 // Turns "what is planted where, and when" into dated tasks. Pure functions, no DOM.
 import { addDays, diffDays, round } from './util.js';
-import { sowText, short } from './plants.js';
+import { sowText, short, PROBLEMS } from './plants.js';
 import { waterTargets, layers, geo } from './geometry.js';
 
 export const CATS = {
@@ -32,10 +32,10 @@ export function milestones(slot, p, f = DEFAULT_GROWTH) {
   const ro = slot.rootsOut || addDays(tl, Math.max(2, p.roots - p.trueLeaves));
   const grow = n => Math.round(Math.max(1, n) * f);
   const flower = p.flower ? (slot.flowers || addDays(tl, grow(p.flower - p.trueLeaves))) : null;
-  let harvest = slot.firstHarvest || (p.cut === 'fruit' && flower ? addDays(flower, p.harvest - p.flower) : addDays(tl, grow(p.harvest - p.trueLeaves)));
+  let harvest = slot.firstHarvest || slot.ready || (p.cut === 'fruit' && flower ? addDays(flower, p.harvest - p.flower) : addDays(tl, grow(p.harvest - p.trueLeaves)));
   // "Not ready yet" pushes this plant's first harvest at least a week past the day it was pressed.
-  if (!slot.firstHarvest && slot.notReady && harvest < addDays(slot.notReady, 7)) harvest = addDays(slot.notReady, 7);
-  const end = p.life ? addDays(harvest, grow(p.life - p.harvest)) : null;
+  if (!slot.firstHarvest && !slot.ready && slot.notReady && harvest < addDays(slot.notReady, 7)) harvest = addDays(slot.notReady, 7);
+  const end = slot.endSeen || (p.life ? addDays(harvest, grow(p.life - p.harvest)) : null);
   const shape = p.shape ? addDays(tl, grow(p.shape - p.trueLeaves)) : null;
   return { S, sprout, tl, ro, flower, harvest, end, shape, f, sproutFrom: addDays(S, p.germ[0]), sproutBy: addDays(S, p.germ[1]) };
 }
@@ -55,7 +55,7 @@ export function growthSpeed(state, plants, today) {
     const base = p.cut === 'fruit' && p.flower && !slot.firstHarvest ? p.flower - p.trueLeaves : p.harvest - p.trueLeaves;
     if (base < 5) continue;
     let r = null, exact = false;
-    if (slot.firstHarvest) { r = diffDays(slot.firstHarvest, tl) / base; exact = true; }
+    if (slot.firstHarvest || slot.ready) { r = diffDays(slot.firstHarvest || slot.ready, tl) / base; exact = true; }
     else if (p.flower && slot.flowers) { r = diffDays(slot.flowers, tl) / base; exact = true; }
     // Only a press after the packet time says anything about speed.
     else if (slot.notReady && diffDays(slot.notReady, tl) >= base) r = diffDays(addDays(slot.notReady, 7), tl) / base;
@@ -68,16 +68,29 @@ export function growthSpeed(state, plants, today) {
   return { f: Math.round(f * 100) / 100, obs, learned: true };
 }
 
+export const STAGES = [
+  ['germ', 'Germinating'], ['seedling', 'Seedling'], ['young', 'Young plant'],
+  ['grow', 'Growing'], ['harvest', 'Ready to harvest'], ['end', 'Due for replacing'],
+];
+export const STAGE_LABEL = Object.fromEntries(STAGES);
+function predictedStage(slot, p, d, m) {
+  if (d < m.S) return ['planned', m.S];
+  if (m.end && d >= m.end) return ['end', m.end];
+  // No sprouts recorded: stay at germinating instead of guessing, until you confirm a stage.
+  if (p.start === 'seed' && !slot.sprouted && !slot.trueLeaves && !slot.rootsOut && !slot.firstHarvest && !slot.ready) return ['germ', m.S];
+  if (d < m.tl) return ['seedling', m.sprout];
+  if (d < m.ro) return ['young', m.tl];
+  if (d < m.harvest) return ['grow', m.ro];
+  return ['harvest', m.harvest];
+}
+// The stage you set yourself wins until the prediction has moved on to a later stage after that day.
 export function stageOf(slot, p, d, f) {
   const m = milestones(slot, p, f);
   if (!m) return { key: 'empty', label: p ? 'Not planted yet' : 'Empty' };
-  if (d < m.S) return { key: 'planned', label: 'Planned' };
-  if (m.end && d >= m.end) return { key: 'end', label: 'Due for replacing' };
-  if (p.start === 'seed' && !slot.sprouted && d < m.tl) return { key: 'germ', label: 'Germinating' };
-  if (d < m.tl) return { key: 'seedling', label: p.start === 'seed' ? 'Seedling' : 'Settling in' };
-  if (d < m.ro) return { key: 'young', label: 'Young plant' };
-  if (d < m.harvest) return { key: 'grow', label: 'Growing' };
-  return { key: 'harvest', label: 'Ready to harvest' };
+  const [key, since] = predictedStage(slot, p, d, m);
+  const man = (slot.log || []).filter(e => e.stage && e.date <= d).slice(-1)[0];
+  if (key !== 'planned' && man && man.date >= since) return { key: man.stage, label: STAGE_LABEL[man.stage], manual: true };
+  return { key, label: key === 'planned' ? 'Planned' : key === 'seedling' && p.start !== 'seed' ? 'Settling in' : key === 'germ' && d > m.sproutBy ? 'No sprouts yet' : STAGE_LABEL[key] };
 }
 
 const frac = f => ({ 0.25: 'a quarter', 0.5: 'half', 0.75: 'three quarters' }[f] || `${f * 100} %`);
@@ -180,6 +193,10 @@ export function buildSchedule(state, plants, today) {
       add({ id: `tank:check:${d}`, date: d, cat: 'water', waterCheck: true, strength: strengthAt(d), title: 'Check the water level', detail: `Look at the fill indicator. Top up when the level is ${w.low.at}, and fill to ${w.fill.text}. ${doseText(s, strengthAt(d))}` });
     }
   }
+  // Weekly plant check on Mondays. A missed one stays open until the next Monday replaces it.
+  { let d = firstSow; while (new Date(`${d}T12:00`).getDay() !== 1) d = addDays(d, 1);
+    if (d < today) d = addDays(d, Math.floor(diffDays(today, d) / 7) * 7);
+    for (; d <= end; d = addDays(d, 7)) add({ id: `tank:weekly:${d}`, date: d, cat: 'care', title: 'Weekly plant check', detail: 'Go through every plant in order: set the stage you see and note any problems. About two minutes. Your answers move the plan and teach it how fast your plants grow.' }); }
   const firstHarvest = active.map(x => x.m.harvest).sort()[0];
   for (let d = addDays(firstHarvest, 7); d <= end; d = addDays(d, 7)) {
     const ready = active.filter(x => d >= x.m.harvest && (!x.m.end || d < x.m.end));
@@ -205,6 +222,7 @@ export function buildSchedule(state, plants, today) {
     [/^tank:.*:lower$/, ['Done', 'done'], null],
     [/^tank:wc:/, ['Changed the water', 'waterchange'], ['Not today', 'snooze:2']],
     [/^tank:hv:/, ['Harvested', 'done'], ['Skipped', 'done']],
+    [/^tank:weekly:/, ['Start the check', 'weekly'], ['Skip this week', 'done']],
   ];
   const snooze = state.snooze || {};
   for (const t of tasks) {
