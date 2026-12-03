@@ -97,11 +97,11 @@ async function connectGh(join = false) {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (!staleCheck()) syncNow(); } });
 // After 6 hours a page may show an old copy of the garden or old site code. Ask for a reload, without timers that wake the device:
 // the check runs only when the page comes back into view or you tap or type, plus one timer that the browser parks while hidden.
-const LOADED_AT = Date.now(), STALE_MS = 6 * 3600e3;
+const LOADED_AT = Date.now(), STALE_MS = 60e3;   // TESTING: 1 minute. Normal value: 6 * 3600e3 (6 hours)
 function staleCheck() {
   if (Date.now() - LOADED_AT < STALE_MS) return false;
   if (!document.getElementById('stale')) {
-    document.body.insertAdjacentHTML('beforeend', `<div id="stale" class="stale" role="alertdialog" aria-modal="true" aria-labelledby="stale-h"><div class="stale-box"><h2 id="stale-h">Reload to continue</h2><p>This page has been open for more than 6 hours. Another device may have changed the garden since then. Reload to get the latest version before you change anything.</p><button class="btn primary" id="stale-go">Reload now</button></div></div>`);
+    document.body.insertAdjacentHTML('beforeend', `<div id="stale" class="stale" role="alertdialog" aria-modal="true" aria-labelledby="stale-h"><div class="stale-box"><h2 id="stale-h">Reload to continue</h2><p>This page has been open for more than ${STALE_MS >= 3600e3 ? `${STALE_MS / 3600e3} hours` : `${Math.round(STALE_MS / 60e3)} minute${STALE_MS >= 120e3 ? 's' : ''}`}. Another device may have changed the garden since then. Reload to get the latest version before you change anything.</p><button class="btn primary" id="stale-go">Reload now</button></div></div>`);
     const go = document.getElementById('stale-go');
     go.addEventListener('click', async () => { go.disabled = true; go.textContent = 'Saving and reloading'; try { if (gh.pending) await syncNow(); } catch { /* local copy is saved anyway */ } location.replace(`${location.pathname}?r=${Date.now()}${location.hash}`); });   // a new address skips the browser's cached page
     go.focus();
