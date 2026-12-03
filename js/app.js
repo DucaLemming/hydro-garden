@@ -10,7 +10,9 @@ import { viewGuide } from './guide.js';
 import { loadCfg, saveCfg, reconcile, pull, readJson, repoFromLocation, BRANCH } from './ghsync.js';
 
 let state = load();
-const ui = { sheet: null, cats: new Set(), showDone: false, q: '', sync: null, litres: '', sowDay: today(), open: {} };
+// Older saves did not record the fertilizer strength in the tank: take it from the ticked fertilizer tasks.
+if (state.tankStrength == null) { const k = Object.keys(state.done || {}); state.tankStrength = k.some(x => x.endsWith(':feed2')) ? 0.5 : k.some(x => x.endsWith(':feed1')) ? 0.25 : 0; }
+const ui = { add: {}, sheet: null, cats: new Set(), showDone: false, q: '', sync: null, litres: '', sowDay: today(), open: {} };
 const $ = sel => document.querySelector(sel);
 const plants = () => plantMap(state.custom);
 const sched = () => buildSchedule(state, plants(), today());
@@ -113,16 +115,56 @@ const setPath = (obj, path, val) => { const ks = path.split('.'); const last = k
 const dots = n => `<span class="fit" title="${['', 'Possible, but not ideal in this tray', 'Works with some care', 'Thrives in this tray'][n]}">${'●'.repeat(n)}<span class="off">${'●'.repeat(3 - n)}</span></span>`;
 const chip = cat => `<span class="chip" style="--c:${CATS[cat].color}">${CATS[cat].label}</span>`;
 
+// ---------- fertilizer for the water you pour ----------
+const FRAC = { 0.25: 'a quarter', 0.5: 'half', 0.75: 'three quarters' };
+function fertCalc(strength, added) {
+  const s = state.settings, g = geo(s), dose = s.fertDose, inTank = state.tankStrength || 0;
+  const sc = sched(), mode = sc.tank ? sc.tank.modeAt(today()) : 'germ', fillH = waterTargets(s)[mode].fill.h;
+  const before = g.perMm ? Math.max(0, g.perMm * fillH - (added || 0)) : null;
+  return { dose, strength, inTank, raise: strength > inTank, before: before == null ? null : round(before, 1),
+    ml: dose && added > 0 ? round(added * dose * strength, 1) : null,
+    extra: dose && strength > inTank && before != null ? round((strength - inTank) * dose * before, 1) : null };
+}
+function fertText(strength, added) {
+  const f = fertCalc(strength, added);
+  if (!strength) return 'No fertilizer yet: plain water only.';
+  if (!f.dose) return `Use ${FRAC[strength]} of the label dose per litre. Enter the dose from your bottle in <a href="#/settings">Settings</a> to get millilitres.`;
+  const parts = [];
+  if (added > 0) parts.push(`Mix <strong>${f.ml} ml</strong> of fertilizer into the ${round(added, 2)} L you pour in (${FRAC[strength]} of the label dose).`);
+  else parts.push(`Enter how much water you add to get the millilitres (${round(f.dose * strength, 2)} ml per litre, ${FRAC[strength]} of the label dose).`);
+  if (f.raise) parts.push(f.extra != null
+    ? `The dose goes up to ${FRAC[strength]} now${f.inTank ? ` (from ${FRAC[f.inTank]})` : ''}: add another <strong>${f.extra} ml</strong> for the water already in the tank (about ${f.before} L). Needed even if you add no water.`
+    : `The dose goes up to ${FRAC[strength]} now: also add ${round((strength - f.inTank) * f.dose, 2)} ml for every litre already in the tank. Enter the tank volume in Settings to get the amount.`);
+  return parts.join(' ');
+}
+const fullTankText = strength => {
+  const s = state.settings, g = geo(s), sc = sched(), mode = sc.tank ? sc.tank.modeAt(today()) : 'germ', L = g.perMm ? round(g.perMm * waterTargets(s)[mode].fill.h, 1) : null;
+  if (!strength) return 'Refill with plain water, no fertilizer yet.';
+  if (!s.fertDose) return `Refill and mix in ${FRAC[strength]} of the label dose per litre.`;
+  return L ? `Refill with about ${L} L and mix in <strong>${round(L * s.fertDose * strength, 1)} ml</strong> of fertilizer (${FRAC[strength]} of the label dose).` : `Refill and mix in ${round(s.fertDose * strength, 2)} ml of fertilizer per litre (${FRAC[strength]} of the label dose).`;
+};
+
 function taskRow(t, { showDate = false } = {}) {
-  const done = !!state.done[t.id], late = !done && t.date < today();
+  const done = !!state.done[t.id], due = t.date <= today(), late = !done && t.date < today();
+  const idA = esc(t.id), slotA = t.slot ? `data-slot="${t.slot}"` : '';
+  let actions = '';
+  if (!done && t.waterCheck) {
+    const v = ui.add[t.id] ?? '';
+    actions = `<div class="water-ui">
+      ${field({ id: `wl-${t.id.replace(/[^\w-]/g, '-')}`, label: 'Water I added', unit: 'L', path: `wadd.${t.id}`, value: v, min: 0, max: 10, step: 0.05, placeholder: 'e.g. 0.3', help: 'How much water you poured in through the funnel, in litres (0.25 L = a quarter litre). The fertilizer amount for exactly that water appears below.' })}
+      <p class="water-out" data-strength="${t.strength}">${fertText(t.strength, parseFloat(v))}</p>
+      <div class="row tight answers"><button class="btn small yes" data-action="water-added" data-id="${idA}" data-strength="${t.strength}">Added the water</button><button class="btn small" data-action="water-none" data-id="${idA}" data-strength="${t.strength}">No water needed</button></div></div>`;
+  } else if (!done && t.ask) {
+    actions = `<div class="row tight answers"><button class="btn small yes" data-action="answer" data-act="${t.ask.yes.act}" data-id="${idA}" ${slotA} data-strength="${t.strength ?? ''}">${esc(t.ask.yes.label)}</button>${t.ask.no && due ? `<button class="btn small" data-action="answer" data-act="${t.ask.no.act}" data-id="${idA}" ${slotA}>${esc(t.ask.no.label)}</button>` : ''}</div>`;
+  }
   return `<li class="task ${done ? 'done' : ''}" style="--c:${CATS[t.cat].color}">
-    <input type="checkbox" id="t-${esc(t.id)}" data-action="toggle" data-id="${esc(t.id)}" ${done ? 'checked' : ''} aria-label="Done: ${esc(t.title)}">
     <div class="task-body">
-      <label for="t-${esc(t.id)}" class="task-title">${esc(t.title)}</label>
-      <div class="task-meta">${chip(t.cat)}${showDate || late ? `<span class="${late ? 'late' : ''}">${late ? `since ${fmt(t.date)}` : fmt(t.date)}</span>` : ''}</div>
+      <div class="task-title">${esc(t.title)}</div>
+      <div class="task-meta">${chip(t.cat)}${showDate || late ? `<span class="${late ? 'late' : ''}">${late ? `since ${fmt(t.date)}` : fmt(t.date)}</span>` : ''}${t.snoozed ? '<span>moved</span>' : ''}</div>
+      ${t.waterChange && !done ? `<p class="task-fert">${fullTankText(t.strength)}</p>` : ''}
+      ${actions}
       <details class="task-how"><summary>How</summary><p class="task-detail">${esc(t.detail)}</p></details>
-      ${t.observe && !done ? `<div class="row tight"><button class="btn small" data-action="observe" data-slot="${t.slot}" data-key="${t.observe}" data-id="${esc(t.id)}">${t.observe === 'firstHarvest' ? 'Harvested today' : 'Yes, I saw it today'}</button>${t.notReady && t.date <= today() ? `<button class="btn small" data-action="not-ready" data-slot="${t.slot}">Not ready yet</button>` : ''}</div>` : ''}
-      ${t.waterChange && !done ? `<button class="btn small" data-action="water-changed" data-id="${esc(t.id)}">Changed the water today</button>` : ''}
+      ${done ? `<p class="done-line">Done ${fmt(state.done[t.id])}. <button type="button" class="linkbtn" data-action="undo" data-id="${idA}">Undo</button></p>` : ''}
     </div></li>`;
 }
 
@@ -158,12 +200,12 @@ function waterCard(sc) {
         <ul class="plain">
           <li><strong>Fill to</strong> ${w.fill.text} (${w.fill.h} mm above the tank floor).</li>
           <li><strong>Top up when</strong> the level is ${w.low.at}.</li>
-          <li><strong>Fertilizer:</strong> ${doseText(s, strength)}</li>
+          <li><strong>Fertilizer:</strong> ${strength ? `${FRAC[strength]} of the label dose${state.tankStrength < strength ? ', raised with the next water task' : ''}.` : 'not yet.'}</li>
         </ul>
       </div></div>
     <div class="calc">
       ${field({ id: 'calc-l', label: 'Water I am adding now', unit: 'L', value: ui.litres, path: 'ui.litres', min: 0, max: 20, step: 0.1, placeholder: 'e.g. 0.5', help: 'How much water is in the jug you are about to pour in. The fertilizer amount for exactly that much water appears next to it.' })}
-      <p class="calc-out">${!strength ? 'No fertilizer needed yet.' : !s.fertDose ? `Enter the dose from your bottle in <a href="#/settings">Settings</a> to get millilitres.` : ml != null ? `Add <strong>${ml} ml</strong> of fertilizer to that jug.` : 'Enter the litres to get the millilitres of fertilizer.'}</p>
+      <p class="calc-out" data-strength="${strength}">${fertText(strength, litres)}</p>
     </div>
     ${g.perMm ? `<p class="note">From MIN up to the fill level is about ${wt.litres(g.min, w.fill.h)} L.</p>` : ''}
   </section>`;
@@ -511,6 +553,29 @@ function download(name, text, type) {
 
 const actions = {
   tip(el) { const f = el.closest('.field'); const on = f.classList.toggle('open'); el.setAttribute('aria-expanded', on); },
+  answer(el) {
+    const id = el.dataset.id, act = el.dataset.act, slot = el.dataset.slot, d = today();
+    state.snooze ??= {};
+    if (act === 'done') state.done[id] = d;
+    else if (act.startsWith('observe:')) { const k = act.slice(8); if (!state.slots[slot][k]) state.slots[slot][k] = d; state.done[id] = d; }
+    else if (act.startsWith('snooze:')) state.snooze[id] = addDays(d, Number(act.slice(7)));
+    else if (act === 'notready') state.slots[slot].notReady = d;
+    else if (act === 'sown') { state.slots[slot].sown = d; state.done[id] = d; state.done[`${slot}:${d}:sow`] = d; }
+    else if (act === 'shiftsow') state.slots[slot].sown = addDays(d, 1);
+    else if (act === 'resow') { state.slots[slot] = { ...emptySlot(state.slots[slot].plant), sown: d }; state.done[id] = d; state.done[`${slot}:${d}:sow`] = d; }
+    else if (act === 'waterchange') { state.tankLastChange = d; state.tankStrength = Math.max(state.tankStrength || 0, Number(el.dataset.strength) || 0); state.done[id] = d; }
+    commit();
+  },
+  'water-added'(el) {
+    const id = el.dataset.id, l = parseFloat(ui.add[id]);
+    if (!(l > 0)) { const f = el.closest('.task').querySelector('.field'); f.classList.add('open', 'invalid'); f.querySelector('input').focus(); return; }
+    (state.waterLog ??= []).push({ date: today(), l, ml: fertCalc(Number(el.dataset.strength), l).ml });
+    state.waterLog = state.waterLog.slice(-120);
+    state.tankStrength = Math.max(state.tankStrength || 0, Number(el.dataset.strength) || 0);
+    state.done[el.dataset.id] = today(); delete ui.add[id]; commit();
+  },
+  'water-none'(el) { state.tankStrength = Math.max(state.tankStrength || 0, Number(el.dataset.strength) || 0); state.done[el.dataset.id] = today(); commit(); },
+  undo(el) { delete state.done[el.dataset.id]; commit(); },
   toggle(el) { if (el.checked) state.done[el.dataset.id] = today(); else delete state.done[el.dataset.id]; commit(); },
   'open-slot'(el) { ui.sheet = el.dataset.slot; render(); document.querySelector('.sheet')?.scrollTo(0, 0); },
   'close-sheet'() { ui.sheet = null; render(); },
@@ -552,6 +617,7 @@ document.addEventListener('change', e => {
   }
   if (el.dataset.action && actions[el.dataset.action]) return actions[el.dataset.action](el, e);
   const path = el.dataset.path; if (!path || path.startsWith('form.')) return;
+  if (path.startsWith('wadd.')) { ui.add[path.slice(5)] = el.value; return; }
   if (!el.checkValidity()) { el.closest('.field')?.classList.add('open', 'invalid'); return; }
   let v = el.type === 'checkbox' ? el.checked : el.value;
   if (el.type === 'number') v = el.value === '' ? null : Number(el.value);
@@ -567,7 +633,8 @@ document.addEventListener('change', e => {
 document.addEventListener('input', e => {
   const el = e.target;
   if (el.id === 'plant-q') { ui.q = el.value; const pos = el.selectionStart; render(); const n = $('#plant-q'); n.focus(); n.setSelectionRange(pos, pos); }
-  if (el.id === 'calc-l') { ui.litres = el.value; const s = state.settings, sc = sched(), st = sc.tank ? sc.tank.strengthAt(today()) : 0, l = parseFloat(el.value); const out = $('.calc-out'); if (out && s.fertDose && st) out.innerHTML = l > 0 ? `Add <strong>${round(s.fertDose * st * l, 1)} ml</strong> of fertilizer to that jug.` : 'Enter the litres to get the millilitres of fertilizer.'; }
+  if (el.dataset.path?.startsWith('wadd.')) { ui.add[el.dataset.path.slice(5)] = el.value; const out = el.closest('.task')?.querySelector('.water-out'); if (out) out.innerHTML = fertText(Number(out.dataset.strength), parseFloat(el.value)); return; }
+  if (el.id === 'calc-l') { ui.litres = el.value; const out = $('.calc-out'); if (out) out.innerHTML = fertText(Number(out.dataset.strength), parseFloat(el.value)); }
 });
 document.addEventListener('submit', e => {
   if (e.target.id !== 'custom-form') return;

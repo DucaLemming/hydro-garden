@@ -72,14 +72,15 @@ code { background: var(--soft); border: 1px solid var(--line); border-radius: 4p
 .input-wrap:focus-within { border-color: var(--water); box-shadow: 0 0 0 3px #2b74c733; }
 .input-wrap input, .input-wrap select { border: 0; background: none; font: 500 1.05rem var(--body); color: var(--ink); padding: .6rem .7rem; min-height: 46px; width: 100%; min-width: 0; outline: none; }
 .unit { display: flex; align-items: center; padding: 0 .7rem; background: var(--soft); border-left: 1px solid var(--line); color: var(--muted); font: 600 .92rem var(--head); white-space: nowrap; }
-.help { display: none; margin: .35rem 0 0; background: var(--ink); color: #fff; padding: .55rem .7rem; border-radius: 8px; font-size: .9rem; line-height: 1.4; }
+.help { display: none; position: absolute; z-index: 15; left: 0; right: 0; top: calc(100% + 4px); min-width: 220px; margin: 0; background: var(--ink); color: #fff; padding: .55rem .7rem; border-radius: 8px; font-size: .9rem; line-height: 1.4; box-shadow: 0 6px 20px #17251d40; pointer-events: none; }
+.field.open .help { pointer-events: auto; }
 .help strong { font-weight: 600; white-space: nowrap; }
 .field:focus-within .help, .field.open .help, .field:has(.tip:hover) .help { display: block; }
 .field.invalid .input-wrap { border-color: var(--danger); }
 .field-check { display: grid; grid-template-columns: auto 1fr; gap: .1rem .6rem; align-items: center; max-width: none; }
 .field-check .input-wrap { grid-row: 1; border: 0; background: none; overflow: visible; box-shadow: none; }
 .field-check .input-wrap input { width: 24px; min-height: 24px; height: 24px; padding: 0; accent-color: var(--leaf); }
-.field-check .field-head { grid-column: 2; grid-row: 1; margin: 0; } .field-check .help { grid-column: 1 / -1; }
+.field-check .field-head { grid-column: 2; grid-row: 1; margin: 0; } .field-check .help { grid-column: 1 / -1; top: 100%; }
 .grid2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: .9rem 1rem; align-items: start; }
 .grid2 .field { max-width: none; } .form-actions { grid-column: 1 / -1; }
 
@@ -214,3 +215,11 @@ details.dates { border: 1px solid var(--line); border-radius: 8px; padding: .6re
 .calwarn { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; justify-content: space-between; }
 
 .row.tight { margin: .2rem 0 0; gap: .4rem; }
+
+.task { grid-template-columns: 1fr; }
+.answers .btn.yes { background: var(--c); border-color: var(--c); color: #fff; }
+.answers .btn.yes:hover { filter: brightness(.92); }
+.water-ui { margin: .4rem 0 .2rem; } .water-ui .field { max-width: 260px; }
+.water-out, .task-fert { font-size: .95rem; margin: .45rem 0 .3rem; max-width: 62ch; }
+.done-line { font-size: .88rem; color: var(--muted); margin: .2rem 0 0; }
+.linkbtn { background: none; border: 0; padding: 0; color: var(--leaf); font: inherit; text-decoration: underline; cursor: pointer; }

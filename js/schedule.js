@@ -112,7 +112,7 @@ export function buildSchedule(state, plants, today) {
   if (diffDays(fertHalf, fertStart) < 7) fertHalf = addDays(fertStart, 7);
   const strengthAt = d => (d < fertStart ? 0 : d < fertHalf ? 0.25 : 0.5);
   const modeAt = d => (d < lowerDate ? 'germ' : 'grow');
-  const tank = { firstSow, lowerDate, fertStart, fertHalf, strengthAt, modeAt };
+  const tank = { firstSow, lowerDate, fertStart, fertHalf, strengthAt, modeAt, inTank: state.tankStrength || 0 };
 
   for (const { id, slot, p, m } of active) {
     const S = m.S, name = short(p), tag = `${name} in ${id}`, key = `${id}:${S}`;
@@ -162,15 +162,12 @@ export function buildSchedule(state, plants, today) {
 
   // Tank-wide tasks
   const g = geo(s);
-  add({ id: `tank:${fertStart}:feed1`, date: fertStart, cat: 'feed', title: 'Start fertilizer at a quarter of the label dose', detail: `${doseText(s, 0.25)} Mix it into the jug before pouring, never pour concentrate into the tank.` });
-  add({ id: `tank:${fertHalf}:feed2`, date: fertHalf, cat: 'feed', title: 'Raise fertilizer to half of the label dose', detail: doseText(s, 0.5) });
-  add({ id: `tank:${fertHalf}:feed3`, date: addDays(fertHalf, 21), cat: 'feed', title: 'Fertilizer: go up to three quarters if growth is strong', detail: `${doseText(s, 0.75)} Stay at half if leaf tips turn brown.` });
   add({ id: `tank:${lowerDate}:lower`, date: lowerDate, cat: 'water', title: 'Lower the water level', detail: `Stop refilling to the top. From now on let the level fall to the MIN mark, then refill only to ${wt.grow.fill.text}. That leaves air between the plugs and the water.` });
   const wcStart = state.tankLastChange && state.tankLastChange > fertStart ? state.tankLastChange : fertStart;
   for (let d = addDays(wcStart, s.waterChangeDays); d <= end; d = addDays(d, s.waterChangeDays)) {
     const mode = modeAt(d), fill = mode === 'germ' ? wt.germ.fill : wt.grow.fill;
     const older = diffDays(d, firstSow) >= 70;
-    add({ id: `tank:wc:${d}`, date: d, cat: 'water', waterChange: true, title: 'Full water change', detail: `Lift the baskets out, pour the old water away, wipe the tank and refill to ${fill.text}. ${doseText(s, strengthAt(d))}${older ? ' Check the roots while the baskets are out and trim any that mat on the tank floor.' : ''}` });
+    add({ id: `tank:wc:${d}`, date: d, cat: 'water', waterChange: true, strength: strengthAt(d), title: 'Full water change', detail: `Lift the baskets out, pour the old water away, wipe the tank and refill to ${fill.text}. ${doseText(s, strengthAt(d))}${older ? ' Check the roots while the baskets are out and trim any that mat on the tank floor.' : ''}` });
   }
   // Water level checks are ordinary tasks, so the plan and the calendar always list the same things.
   if (s.topUpDays > 0) {
@@ -180,7 +177,7 @@ export function buildSchedule(state, plants, today) {
     for (; d <= end; d = addDays(d, s.topUpDays)) {
       if (changeDays.has(d)) continue;
       const w = wt[modeAt(d)];
-      add({ id: `tank:check:${d}`, date: d, cat: 'water', title: 'Check the water level', detail: `Look at the fill indicator. Top up when the level is ${w.low.at}, and fill to ${w.fill.text}. ${doseText(s, strengthAt(d))}` });
+      add({ id: `tank:check:${d}`, date: d, cat: 'water', waterCheck: true, strength: strengthAt(d), title: 'Check the water level', detail: `Look at the fill indicator. Top up when the level is ${w.low.at}, and fill to ${w.fill.text}. ${doseText(s, strengthAt(d))}` });
     }
   }
   const firstHarvest = active.map(x => x.m.harvest).sort()[0];
@@ -189,6 +186,31 @@ export function buildSchedule(state, plants, today) {
     if (!ready.length) continue;
     const names = [...new Set(ready.map(x => short(x.p)))];
     add({ id: `tank:hv:${d}`, date: d, cat: 'harvest', title: `Weekly harvest: ${names.join(', ')}`, detail: 'Take up to a third of each plant. Pinch off flower buds on basil and herbs.' });
+  }
+  // Every task except the water check gets a context-specific yes / no answer instead of a tick box.
+  const ASK = [
+    [/:prep$/, ['Done', 'done'], ['Skip', 'done']],
+    [/:sow$/, ['Sown today', 'sown'], ['Not today', 'shiftsow']],
+    [/:sprout:/, ['Yes, sprouted', 'observe:sprouted'], ['Not yet', 'done']],
+    [/:noshow$/, ['Re-sown today', 'resow'], ['Wait longer', 'snooze:3']],
+    [/:drip$/, ['Done', 'done'], null],
+    [/:thin$/, ['Thinned', 'observe:trueLeaves'], ['No true leaves yet', 'snooze:2']],
+    [/:tl$/, ['Yes, true leaves', 'observe:trueLeaves'], ['Not yet', 'snooze:2']],
+    [/:roots$/, ['Yes, roots out', 'observe:rootsOut'], ['Not yet', 'snooze:2']],
+    [/:shape$/, ['Shaped', 'done'], ['Too small yet', 'snooze:3']],
+    [/:flower$/, ['Yes, flowering', 'observe:flowers'], ['Not yet', 'snooze:3']],
+    [/:harvest:/, ['Harvested today', 'observe:firstHarvest'], ['Not ready yet', 'notready']],
+    [/:pre$/, ['Started the new plug', 'done'], ['Later', 'snooze:2']],
+    [/:end$/, ['Replaced today', 'resow'], ['Not yet', 'snooze:7']],
+    [/^tank:.*:lower$/, ['Done', 'done'], null],
+    [/^tank:wc:/, ['Changed the water', 'waterchange'], ['Not today', 'snooze:2']],
+    [/^tank:hv:/, ['Harvested', 'done'], ['Skipped', 'done']],
+  ];
+  const snooze = state.snooze || {};
+  for (const t of tasks) {
+    const rule = ASK.find(([re]) => re.test(t.id));
+    if (rule) t.ask = { yes: { label: rule[1][0], act: rule[1][1] }, no: rule[2] ? { label: rule[2][0], act: rule[2][1] } : null };
+    if (snooze[t.id] && snooze[t.id] > t.date) { t.date = snooze[t.id]; t.snoozed = true; }
   }
   const from = addDays(today, -21);
   const out = tasks.filter(t => t.date >= from && t.date <= end).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
