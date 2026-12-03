@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { deriveRuns, syncLearn } from '../js/learn.js';
+import { deriveRuns, syncLearn, learnModel } from '../js/learn.js';
 import { DEFAULT_SETTINGS, geo, layers, waterTargets, mark } from '../js/geometry.js';
 import { PLANTS, plantMap } from '../js/plants.js';
 import { buildSchedule, milestones, growthSpeed, stageOf, DEFAULT_GROWTH, SLOT_IDS } from '../js/schedule.js';
@@ -119,6 +119,26 @@ console.log(sch.tasks.slice(0, 60).map(t => `${t.date} ${t.cat.padEnd(7)} ${t.ti
   assert.ok(!st.learn.some(x => x.run === 'C3@2026-11-01' && x.s === 'sprout'), 'cleared date removes its result');
   st.slots.C2 = { ...st.slots.C2, sown: '2026-11-01', sprouted: null, trueLeaves: '2026-11-12', firstHarvest: '2026-11-10', ready: null };
   assert.ok(!deriveRuns(st, pm).some(x => x.run === 'C2@2026-11-01' && x.s === 'harvest'), 'harvest before leaves ignored'); }
+// Task 2: the model
+{ const st = structuredClone(state); st.learn = []; for (const id of SLOT_IDS) st.slots[id] = { plant: null, sown: null }; const M0 = learnModel(st, pm);
+  assert.equal(M0.forPlant('rocket').sprout.n, 0);
+  let k = 0; const add = (p, s, d, min = false) => st.learn.push({ p, s, d, min, at: '2026-10-01', run: `X@${k++}` });
+  [40, 44].forEach(d => add('rocket', 'harvest', d));
+  const M = learnModel(st, pm), r = M.forPlant('rocket').harvest, r0 = M0.forPlant('rocket').harvest;
+  assert.ok(r.d >= 38 && r.d <= 46 && r.n === 2 && r.lo < r.d && r.hi > r.d, JSON.stringify(r));
+  assert.ok(r.hi - r.lo < r0.hi - r0.lo, 'range narrows');
+  const dp = Math.abs(M.forPlant('pak-choi').harvest.d - M0.forPlant('pak-choi').harvest.d), dl = Math.abs(M.forPlant('lettuce').harvest.d - M0.forPlant('lettuce').harvest.d);
+  assert.ok(dp > dl, `family learns more than unrelated plants (${dp} vs ${dl})`);
+  const st2 = structuredClone(st); st2.learn = []; const b = learnModel(st2, pm).forPlant('chives').harvest.d;
+  st2.learn.push({ p: 'chives', s: 'harvest', d: b - 10, min: true, at: '2026-10-01', run: 'Y@1' });
+  assert.equal(learnModel(st2, pm).forPlant('chives').harvest.d, b, 'early minimum ignored');
+  st2.learn.push({ p: 'chives', s: 'harvest', d: b + 20, min: true, at: '2026-10-01', run: 'Y@2' });
+  assert.ok(learnModel(st2, pm).forPlant('chives').harvest.d > b, 'late minimum pushes later');
+  const st3 = structuredClone(st); st3.learn = []; st3.slots.C3 = { plant: 'rocket', sown: '2026-11-01', sprouted: '2026-11-03' };
+  assert.equal(learnModel(st3, pm).forPlant('rocket').sprout.n, 1, 'current slots count without stored log');
+  st3.learn.push({ p: 'rocket', s: 'sprout', d: 9, min: false, at: '2026-11-03', run: 'C3@2026-11-01' });
+  assert.equal(learnModel(st3, pm).forPlant('rocket').sprout.n, 1, 'stored copy of a current run is not counted twice');
+  st3.settings.growthMode = 'manual'; assert.equal(learnModel(st3, pm).forPlant('rocket'), st3.settings.growthFactor ?? DEFAULT_GROWTH); }
 console.log('ALL TESTS PASSED');
 
 // --- Google Calendar sync against a fake API
