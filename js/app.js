@@ -97,7 +97,7 @@ async function connectGh(join = false) {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (!staleCheck()) syncNow(); } });
 // After 6 hours a page may show an old copy of the garden or old site code. Ask for a reload, without timers that wake the device:
 // the check runs only when the page comes back into view or you tap or type, plus one timer that the browser parks while hidden.
-const LOADED_AT = Date.now(), STALE_MS = 60e3;   // TESTING: 1 minute. Normal value: 6 * 3600e3 (6 hours)
+const LOADED_AT = Date.now(), STALE_MS = 6 * 3600e3;   // 6 hours
 function staleCheck() {
   if (Date.now() - LOADED_AT < STALE_MS) return false;
   if (!document.getElementById('stale')) {
