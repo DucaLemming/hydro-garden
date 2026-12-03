@@ -110,3 +110,27 @@ export function dropRun(state, slotId) {
   const run = `${slotId}@${sl.sown}`;
   state.learn = (state.learn || []).filter(e => e.run !== run);
 }
+
+// Keeps the check log of a plant that is being replaced, so its history stays visible after resowing.
+export function archiveRun(state, slotId, end) {
+  const sl = state.slots?.[slotId];
+  if (!sl?.sown || !sl.plant) return;
+  const run = `${slotId}@${sl.sown}`;
+  state.runs = [...(state.runs || []).filter(r => r.run !== run), { run, p: sl.plant, slot: slotId, sown: sl.sown, end, log: [...(sl.log || [])] }].slice(-200);
+}
+
+// Every sowing of one plant, newest first: current ones in the tray, then finished ones,
+// each with its results (days per stage) and its check log.
+export function plantRuns(state, plants, pid) {
+  const res = [...(state.learn || []), ...deriveRuns(state, plants)];
+  const resultsOf = run => { const o = {}; for (const e of res) if (e.run === run && (!o[e.s] || (o[e.s].min && !e.min))) o[e.s] = e; return o; };
+  const cur = Object.keys(state.slots || {}).filter(id => state.slots[id]?.plant === pid && state.slots[id].sown)
+    .map(id => ({ run: `${id}@${state.slots[id].sown}`, slot: id, sown: state.slots[id].sown, end: null, current: true, log: state.slots[id].log || [] }));
+  const old = (state.runs || []).filter(r => r.p === pid && !cur.some(c => c.run === r.run)).map(r => ({ ...r, current: false }));
+  const runsFromLog = new Set([...cur, ...old].map(r => r.run));
+  // Finished sowings recorded before the check log was archived: results only.
+  const bare = [...new Set(res.filter(e => e.p === pid && !runsFromLog.has(e.run)).map(e => e.run))]
+    .map(run => ({ run, slot: run.split('@')[0], sown: run.split('@')[1] || null, end: null, current: false, log: [] }));
+  return [...cur, ...old, ...bare].map(r => ({ ...r, results: resultsOf(r.run) }))
+    .sort((a, b) => (a.current !== b.current ? (a.current ? -1 : 1) : (b.sown || '').localeCompare(a.sown || '')));
+}

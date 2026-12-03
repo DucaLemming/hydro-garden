@@ -240,3 +240,8 @@ summary.more { font: 600 .92rem var(--head); color: var(--leaf); cursor: pointer
 .h-date { color: var(--muted); font-weight: 600; } .h-probs { display: block; color: #8f2a22; } .h-note { display: block; color: var(--muted); font-style: italic; }
 .progress { height: 6px; background: var(--line); border-radius: 99px; margin-top: .7rem; max-width: 520px; overflow: hidden; } .progress span { display: block; height: 100%; background: var(--leaf); }
 .checknav { margin-top: 1.2rem; }
+.stale { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 1rem; background: rgba(20, 30, 20, .55); }
+.stale-box { max-width: 26rem; background: var(--surface); border-radius: 12px; padding: 1.2rem 1.3rem; box-shadow: 0 10px 40px rgba(0, 0, 0, .3); }
+.stale-box h2 { margin-top: 0; }
+.history-box .run { padding: .5rem 0; border-top: 1px solid var(--line); } .history-box .run:first-of-type { border-top: 0; }
+.history-box .run h3 { margin: .2rem 0; font-size: 1rem; }

@@ -7,7 +7,7 @@ import { sync, hasToken, hash } from './gcal.js';
 import { crossSection, gauge, cutGlyph } from './diagrams.js';
 import { today, addDays, diffDays, fmt, fmtLong, round, esc } from './util.js';
 import { viewGuide } from './guide.js';
-import { learnModel, syncLearn, dropRun } from './learn.js';
+import { learnModel, syncLearn, dropRun, archiveRun, plantRuns } from './learn.js';
 import { GS_NAME, gsDays, fetchGrowstuff } from './growstuff.js';
 import { loadCfg, saveCfg, reconcile, pull, readJson, repoFromLocation, BRANCH } from './ghsync.js';
 
@@ -94,7 +94,22 @@ async function connectGh(join = false) {
     gh.busy = false; await syncNow(); render();
   } catch (e) { gh.busy = false; gh.error = e.message; render(); }
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden) syncNow(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { if (!staleCheck()) syncNow(); } });
+// After 6 hours a page may show an old copy of the garden or old site code. Ask for a reload, without timers that wake the device:
+// the check runs only when the page comes back into view or you tap or type, plus one timer that the browser parks while hidden.
+const LOADED_AT = Date.now(), STALE_MS = 6 * 3600e3;
+function staleCheck() {
+  if (Date.now() - LOADED_AT < STALE_MS) return false;
+  if (!document.getElementById('stale')) {
+    document.body.insertAdjacentHTML('beforeend', `<div id="stale" class="stale" role="alertdialog" aria-modal="true" aria-labelledby="stale-h"><div class="stale-box"><h2 id="stale-h">Reload to continue</h2><p>This page has been open for more than 6 hours. Another device may have changed the garden since then. Reload to get the latest version before you change anything.</p><button class="btn primary" id="stale-go">Reload now</button></div></div>`);
+    const go = document.getElementById('stale-go');
+    go.addEventListener('click', async () => { go.disabled = true; go.textContent = 'Saving and reloading'; try { if (gh.pending) await syncNow(); } catch { /* local copy is saved anyway */ } location.reload(); });
+    go.focus();
+  }
+  return true;
+}
+for (const ev of ['pointerdown', 'keydown', 'focusin']) document.addEventListener(ev, e => { if (!e.target.closest?.('#stale') && staleCheck()) { e.preventDefault(); e.stopPropagation(); document.getElementById('stale-go')?.focus(); } }, true);
+setTimeout(staleCheck, STALE_MS + 1000);
 setInterval(() => { if (!document.hidden) syncNow(); }, 60000);
 
 // ---------- inputs with built-in explanations ----------
@@ -340,9 +355,20 @@ function plantDetail(p) {
     <figure class="pd-fig">${crossSection(s, p)}
       <figcaption>To scale, from your tray's measurements.</figcaption>
       <table class="layers"><thead><tr><th>Layer, bottom to top</th><th>Thickness</th></tr></thead><tbody>${L.stack.map(l => `<tr><td>${esc(l.label)}</td><td>${round(l.to - l.from)} mm</td></tr>`).join('')}</tbody></table>
-    </figure></div>`;
+    </figure></div>
+    ${plantHistory(p)}`;
 }
 
+// Every sowing of this plant in your tray: what it did and what you noted, newest first.
+function plantHistory(p) {
+  const runs = plantRuns(state, plants(), p.id);
+  const STEP = { sprout: 'sprouts', leaves: 'true leaves', harvest: p.cut === 'fruit' && p.flower ? 'first flower' : 'first harvest', life: 'end' };
+  const res = r => ['sprout', 'leaves', 'harvest', 'life'].map(k => r.results[k] && `${STEP[k]} after ${r.results[k].d} days${r.results[k].min ? ' (not yet then)' : ''}`).filter(Boolean).join(', ');
+  return `<details class="dates history-box"><summary>History in your tray${runs.length ? ` (${runs.length} sowing${runs.length > 1 ? 's' : ''})` : ''}</summary>
+    ${runs.length ? runs.map(r => `<div class="run"><h3>${r.slot}, ${p.start === 'seed' ? 'sown' : 'planted'} ${r.sown ? fmt(r.sown) : 'earlier'}${r.current ? ', now in the tray' : r.end ? `, replaced ${fmt(r.end)}` : ''}</h3>
+      <p class="note">${res(r) ? `${res(r).replace(/^./, c => c.toUpperCase())}. Each step counts from the one before.` : 'No dates recorded yet.'}</p>${stateHistory({ log: r.log }) || ''}</div>`).join('') : '<p class="empty">You have not grown this plant here yet.</p>'}
+  </details>`;
+}
 function viewPlants(id) {
   const all = allPlants(state.custom), pm = plants();
   if (id && pm[id]) {
@@ -553,7 +579,7 @@ function stateEditor(dr) {
 }
 function stateHistory(sl) {
   const log = (sl.log || []).slice().reverse();
-  if (!log.length) return '<p class="empty">No checks recorded yet.</p>';
+  if (!log.length) return '';
   return `<ul class="history">${log.map(e => `<li><span class="h-date">${fmt(e.date)}</span><span>${e.stage ? `<span class="sw st-${e.stage}"></span>${STAGE_LABEL[e.stage]}` : ''}${e.problems.length ? `<span class="h-probs">${e.problems.map(k => esc(PROBLEMS[k]?.[0] || k)).join(', ')}</span>` : ''}${e.note ? `<span class="h-note">${esc(e.note)}</span>` : ''}</span></li>`).join('')}</ul>`;
 }
 
@@ -596,7 +622,7 @@ function slotSheet(id) {
     ${sl.sown ? `<details class="dates state-box" ${ui.draft?.slot === id && ui.draft.touched ? 'open' : ''}><summary>Set the stage and note problems${st.manual ? ' (set by you)' : ''}</summary>
       ${stateEditor(ui.draft?.slot === id ? ui.draft : (ui.draft = draftFor(id)))}
       <div class="row"><button class="btn primary" data-action="state-save" data-slot="${id}">Save for today</button></div>
-      <h3>History</h3>${stateHistory(sl)}</details>` : ''}
+</details>` : ''}
     ${plantDetail(p)}
     <p><a href="#/plants/${p.id}" data-action="close-sheet-link">Open ${esc(p.name)} in the plant list</a></p>` : '<p class="empty">Choose a plant to see how to plant it.</p>'}
   </div>`;
@@ -637,7 +663,7 @@ const actions = {
     else if (act === 'notready') state.slots[slot].notReady = d;
     else if (act === 'sown') { state.slots[slot].sown = d; state.done[id] = d; state.done[`${slot}:${d}:sow`] = d; }
     else if (act === 'shiftsow') state.slots[slot].sown = addDays(d, 1);
-    else if (act === 'resow') { state.slots[slot] = { ...emptySlot(state.slots[slot].plant), sown: d }; state.done[id] = d; state.done[`${slot}:${d}:sow`] = d; }
+    else if (act === 'resow') { archiveRun(state, slot, d); state.slots[slot] = { ...emptySlot(state.slots[slot].plant), sown: d }; state.done[id] = d; state.done[`${slot}:${d}:sow`] = d; }
     else if (act === 'weekly') { const list = SLOT_IDS.filter(s => state.slots[s].plant && state.slots[s].sown && state.slots[s].sown <= d); if (!list.length) { state.done[id] = d; return commit(); } ui.check = { task: id, list, i: 0, drafts: {} }; location.hash = '#/check'; return; }
     else if (act === 'waterchange') { state.tankLastChange = d; state.tankStrength = Math.max(state.tankStrength || 0, Number(el.dataset.strength) || 0); state.done[id] = d; }
     commit();
@@ -668,7 +694,7 @@ const actions = {
   'water-changed'(el) { state.tankLastChange = today(); state.done[el.dataset.id] = today(); commit(); },
   'sow-all'() { const day = ui.sowDay || today(); for (const id of SLOT_IDS) if (state.slots[id].plant && !state.slots[id].sown) state.slots[id].sown = day; commit(); },
   'sow-today'(el) { state.slots[el.dataset.slot].sown = today(); commit(); },
-  resow(el) { const id = el.dataset.slot; if (confirm(`Start a new sowing in ${id} today? The dates of the current plant in this slot are cleared.`)) { state.slots[id] = { ...emptySlot(state.slots[id].plant), sown: today() }; commit(); } },
+  resow(el) { const id = el.dataset.slot; if (confirm(`Start a new sowing in ${id} today? The current plant's dates move to its history.`)) { archiveRun(state, id, today()); state.slots[id] = { ...emptySlot(state.slots[id].plant), sown: today() }; commit(); } },
   assign(el) { const id = el.dataset.slot; state.slots[id] = emptySlot(el.dataset.plant); ui.sheet = id; location.hash = '#/tray'; commit(); },
   arrange() { const next = suggestArrangement(); if (confirm('Rearrange the tray so tall plants stand at the end away from the funnel and low, often-picked plants sit in front? Baskets keep their dates; move the real baskets to match.')) { state.slots = next; commit(); } },
   cat(el) { const c = el.dataset.cat; ui.cats.has(c) ? ui.cats.delete(c) : ui.cats.add(c); render(); },
@@ -710,7 +736,13 @@ document.addEventListener('change', e => {
   if (path === 'gh.token') { gh.cfg = { ...gh.cfg, token: el.value.trim(), sha: null }; saveCfg(gh.cfg); if (gh.cfg.token) connectGh(); else { gh.error = ''; render(); } return; }
   if (path.startsWith('ui.')) { ui[path.slice(3)] = el.value; return setTimeout(render); }
   if (path.startsWith('settings.') && v === null && !/lengthMm|widthMm|volumeL|fertDose/.test(path)) v = path.split('.').reduce((a, k) => a?.[k], { settings: DEFAULT_SETTINGS });
-  if (/^slots\.\w+\.(plant|sown)$/.test(path)) dropRun(state, path.split('.')[1]);   // results of a wrong plant or date are forgotten
+  if (/^slots\.\w+\.(plant|sown)$/.test(path)) {
+    const sid = path.split('.')[1], sl = state.slots[sid], pm = plants(), had = pm[sl.plant];
+    const hasData = sl.sown && had && (sl.sprouted || sl.trueLeaves || sl.firstHarvest || sl.ready || sl.notReady || (sl.log || []).length);
+    // Changing the plant of a sown slot: either the old plant is finished (keep what it taught) or it was never there (forget it).
+    if (path.endsWith('.plant') && hasData && confirm(`Keep the history of ${had.name} in ${sid}? Choose OK if it really grew there and is now finished. Choose Cancel if ${sid} never held ${had.name}.`)) archiveRun(state, sid, today());
+    else dropRun(state, sid);   // results of a wrong plant or a wrong sowing date are forgotten
+  }
   if (/^slots\.\w+\.plant$/.test(path)) { state.slots[path.split('.')[1]] = emptySlot(v); }
   else setPath(state, path, v);
   persist(); setTimeout(render);
