@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { deriveRuns, syncLearn } from '../js/learn.js';
 import { DEFAULT_SETTINGS, geo, layers, waterTargets, mark } from '../js/geometry.js';
 import { PLANTS, plantMap } from '../js/plants.js';
 import { buildSchedule, milestones, growthSpeed, stageOf, DEFAULT_GROWTH, SLOT_IDS } from '../js/schedule.js';
@@ -104,6 +105,20 @@ console.log(sch.tasks.slice(0, 60).map(t => `${t.date} ${t.cat.padEnd(7)} ${t.ti
   // the Growstuff refresh stored in state overrides the bundled number
   const st10 = structuredClone(base); st10.growstuff = { rocket: { h: 30, at: '2026-12-01T00:00:00Z' } };
   assert.ok(growthSpeed(st10, pm, today).forPlant('rocket') < sp0.forPlant('rocket')); }
+// Task 1: results log per plant
+{ const st = structuredClone(state); st.learn = [];
+  st.slots.C3 = { ...st.slots.C3, plant: 'rocket', sown: '2026-11-01', sprouted: '2026-11-04', trueLeaves: '2026-11-12', firstHarvest: '2026-12-10', ready: null, notReady: null, endSeen: null, notYet: {} };
+  const e = deriveRuns(st, pm).filter(x => x.run === 'C3@2026-11-01');
+  assert.deepEqual(e.map(x => [x.s, x.d, x.min]).sort(), [['harvest', 28, false], ['leaves', 8, false], ['sprout', 3, false]]);
+  syncLearn(st, pm); st.slots.C3 = { ...st.slots.C3, sown: '2026-12-11', sprouted: null, trueLeaves: null, firstHarvest: null };
+  syncLearn(st, pm); assert.equal(st.learn.filter(x => x.run === 'C3@2026-11-01').length, 3, 'old run kept after resow');
+  st.slots.C3 = { ...st.slots.C3, sown: '2026-11-01', sprouted: '2026-11-04', plant: 'lettuce' }; syncLearn(st, pm);
+  assert.ok(!st.learn.some(x => x.run === 'C3@2026-11-01' && x.p === 'rocket'), 'plant fix removes old plant entries');
+  assert.ok(st.learn.some(x => x.run === 'C3@2026-11-01' && x.p === 'lettuce' && x.s === 'sprout'));
+  st.slots.C3.sprouted = null; syncLearn(st, pm);
+  assert.ok(!st.learn.some(x => x.run === 'C3@2026-11-01' && x.s === 'sprout'), 'cleared date removes its result');
+  st.slots.C2 = { ...st.slots.C2, sown: '2026-11-01', sprouted: null, trueLeaves: '2026-11-12', firstHarvest: '2026-11-10', ready: null };
+  assert.ok(!deriveRuns(st, pm).some(x => x.run === 'C2@2026-11-01' && x.s === 'harvest'), 'harvest before leaves ignored'); }
 console.log('ALL TESTS PASSED');
 
 // --- Google Calendar sync against a fake API

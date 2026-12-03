@@ -5,7 +5,7 @@ import { SLOT_IDS } from './schedule.js';
 const KEY = 'hydro-garden-v1';
 const START_PLAN = { A1: 'chili', A2: 'basil', A3: 'parsley', A4: 'pak-choi', B1: 'basil', B2: 'chives', B3: 'spring-onion-root', C1: 'coriander', C2: 'lettuce', C3: 'rocket', C4: 'lettuce' };
 
-export const emptySlot = plant => ({ plant: plant || null, sown: null, sprouted: null, trueLeaves: null, rootsOut: null, flowers: null, firstHarvest: null, notReady: null, ready: null, endSeen: null, log: [], saucer: false });
+export const emptySlot = plant => ({ plant: plant || null, sown: null, sprouted: null, trueLeaves: null, rootsOut: null, flowers: null, firstHarvest: null, notReady: null, ready: null, endSeen: null, log: [], notYet: {}, saucer: false });
 export function defaults() {
   return { v: 1, settings: structuredClone(DEFAULT_SETTINGS), slots: Object.fromEntries(SLOT_IDS.map(id => [id, emptySlot(START_PLAN[id])])), done: {}, tankLastChange: null, custom: [], lastSync: null };
 }
