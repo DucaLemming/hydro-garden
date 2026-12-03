@@ -103,14 +103,14 @@ function staleCheck() {
   if (!document.getElementById('stale')) {
     document.body.insertAdjacentHTML('beforeend', `<div id="stale" class="stale" role="alertdialog" aria-modal="true" aria-labelledby="stale-h"><div class="stale-box"><h2 id="stale-h">Reload to continue</h2><p>This page has been open for more than 6 hours. Another device may have changed the garden since then. Reload to get the latest version before you change anything.</p><button class="btn primary" id="stale-go">Reload now</button></div></div>`);
     const go = document.getElementById('stale-go');
-    go.addEventListener('click', async () => { go.disabled = true; go.textContent = 'Saving and reloading'; try { if (gh.pending) await syncNow(); } catch { /* local copy is saved anyway */ } location.reload(); });
+    go.addEventListener('click', async () => { go.disabled = true; go.textContent = 'Saving and reloading'; try { if (gh.pending) await syncNow(); } catch { /* local copy is saved anyway */ } location.replace(`${location.pathname}?r=${Date.now()}${location.hash}`); });   // a new address skips the browser's cached page
     go.focus();
   }
   return true;
 }
 for (const ev of ['pointerdown', 'keydown', 'focusin']) document.addEventListener(ev, e => { if (!e.target.closest?.('#stale') && staleCheck()) { e.preventDefault(); e.stopPropagation(); document.getElementById('stale-go')?.focus(); } }, true);
 setTimeout(staleCheck, STALE_MS + 1000);
-setInterval(() => { if (!document.hidden) syncNow(); }, 60000);
+setInterval(() => { if (!document.hidden) syncNow(); }, 3600e3);   // hourly while on screen; also on every return to the page
 
 // ---------- inputs with built-in explanations ----------
 // Every field carries a help text that says what to enter and in which unit.
@@ -784,6 +784,7 @@ function handleImport() {
 }
 if (!handleImport()) render();
 syncNow();
+window.hydroBooted = true;
 // Refresh the Growstuff medians for plants in the tray about once a month. Failures are ignored (the bundled numbers stay).
 (async () => {
   const ids = [...new Set(SLOT_IDS.map(i => state.slots[i].plant).filter(id => id && GS_NAME[id]))];

@@ -38,3 +38,7 @@ Everything is stored in the browser's localStorage. With a fine-grained GitHub t
 ## Where the numbers come from
 
 `js/geometry.js` holds the tray model. Defaults: baskets 43 mm wide at the top, 32 mm at the bottom, 68 mm high; 13 mm under the baskets; water 34 mm deep at MAX; MIN and MAX 16.5 mm apart. Change them in Settings and every drawing and level follows.
+
+## Updates and browser caching
+
+`node tools/stamp.mjs` writes a content version into `index.html` for every script and the stylesheet (an import map), so a browser never mixes new and cached old files after an update. Run it before each commit; `node tests/run.mjs` fails if it was forgotten. If the page does not start within 6 seconds, it offers a fresh load.

@@ -198,3 +198,5 @@ import { reconcile, repoFromLocation } from '../js/ghsync.js';
   assert.equal((await reconcile({ token: 't', repo: 'a/data', branch: null, fetchFn: fake2, local: { updatedAt: 1 } })).action, 'pulled');
   console.log('GITHUB SYNC TESTS PASSED');
 }
+// index.html must carry the current file versions, or browsers could mix old and new files after an update
+{ const { spawnSync } = await import('node:child_process'); const r = spawnSync(process.execPath, [new URL('../tools/stamp.mjs', import.meta.url).pathname, '--check'], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); }
