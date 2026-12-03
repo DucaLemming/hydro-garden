@@ -101,3 +101,12 @@ export function learnModel(state, plants) {
   const stats = id => (plants[id] ? Object.fromEntries(LEARN_STAGES.map(st => [st, stat(id, st)])) : null);
   return { forPlant, stats, gsRatio, manual, start, results: all };
 }
+
+// Forgets the results of the run now in this slot: used when its plant or sowing date is changed or cleared,
+// since those results were recorded for a plant or date that turned out to be wrong.
+export function dropRun(state, slotId) {
+  const sl = state.slots?.[slotId];
+  if (!sl?.sown) return;
+  const run = `${slotId}@${sl.sown}`;
+  state.learn = (state.learn || []).filter(e => e.run !== run);
+}

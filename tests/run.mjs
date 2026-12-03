@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { deriveRuns, syncLearn, learnModel } from '../js/learn.js';
+import { deriveRuns, syncLearn, learnModel, dropRun } from '../js/learn.js';
 import { DEFAULT_SETTINGS, geo, layers, waterTargets, mark } from '../js/geometry.js';
 import { PLANTS, plantMap } from '../js/plants.js';
 import { buildSchedule, milestones, plantDays, stageOf, DEFAULT_GROWTH, SLOT_IDS } from '../js/schedule.js';
@@ -123,6 +123,16 @@ console.log(sch.tasks.slice(0, 60).map(t => `${t.date} ${t.cat.padEnd(7)} ${t.ti
   st3.learn.push({ p: 'rocket', s: 'sprout', d: 9, min: false, at: '2026-11-03', run: 'C3@2026-11-01' });
   assert.equal(learnModel(st3, pm).forPlant('rocket').sprout.n, 1, 'stored copy of a current run is not counted twice');
   st3.settings.growthMode = 'manual'; assert.equal(learnModel(st3, pm).forPlant('rocket'), st3.settings.growthFactor ?? DEFAULT_GROWTH); }
+// review fixes
+{ const st = structuredClone(state); st.learn = [];
+  st.slots.C3 = { plant: 'rocket', sown: '2026-11-01', sprouted: '2026-11-04' }; syncLearn(st, pm);
+  dropRun(st, 'C3'); st.slots.C3 = { plant: 'lettuce', sown: null }; syncLearn(st, pm);
+  assert.ok(!st.learn.some(e => e.p === 'rocket'), 'plant change drops the run');
+  st.slots.C3 = { plant: 'lettuce', sown: '2026-11-01', sprouted: '2026-11-03' }; syncLearn(st, pm);
+  dropRun(st, 'C3'); st.slots.C3.sown = '2026-11-02'; syncLearn(st, pm);
+  assert.equal(st.learn.filter(e => e.s === 'sprout').length, 1, 'sown date fix leaves one entry');
+  const on = pm['spring-onion-root'], est = learnModel(st, pm).forPlant(on.id), sl = { plant: on.id, sown: '2026-12-01' };
+  assert.equal(milestones(sl, on, est).tl, addDays('2026-12-01', plantDays(on, est).tl), 'non-seed plants start at planting'); }
 console.log('ALL TESTS PASSED');
 
 // --- Google Calendar sync against a fake API

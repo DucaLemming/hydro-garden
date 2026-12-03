@@ -7,11 +7,12 @@ import { sync, hasToken, hash } from './gcal.js';
 import { crossSection, gauge, cutGlyph } from './diagrams.js';
 import { today, addDays, diffDays, fmt, fmtLong, round, esc } from './util.js';
 import { viewGuide } from './guide.js';
-import { learnModel, syncLearn } from './learn.js';
+import { learnModel, syncLearn, dropRun } from './learn.js';
 import { GS_NAME, gsDays, fetchGrowstuff } from './growstuff.js';
 import { loadCfg, saveCfg, reconcile, pull, readJson, repoFromLocation, BRANCH } from './ghsync.js';
 
 let state = load();
+syncLearn(state, plantMap(state.custom));   // keep the results already in the tray, before any change can clear them
 // Older saves did not record the fertilizer strength in the tank: take it from the ticked fertilizer tasks.
 if (state.tankStrength == null) { const k = Object.keys(state.done || {}); state.tankStrength = k.some(x => x.endsWith(':feed2')) ? 0.5 : k.some(x => x.endsWith(':feed1')) ? 0.25 : 0; }
 const ui = { add: {}, sheet: null, cats: new Set(), showDone: false, q: '', sync: null, litres: '', sowDay: today(), open: {} };
@@ -79,7 +80,7 @@ async function syncNow() {
     const r = await reconcile({ token: gh.cfg.token, repo: gh.repo, branch: gh.branch, local: state });
     gh.cfg.sha = r.sha; saveCfg(gh.cfg); gh.error = ''; gh.at = new Date();
     if (gh.branch) readJson({ token: gh.cfg.token, repo: gh.repo, branch: gh.branch, file: 'calendar-status.json' }).then(a => { const was = JSON.stringify(ui.calAuto); ui.calAuto = a; if (JSON.stringify(a) !== was && /^#\/(plan|today|settings)?$/.test(location.hash || '#/') && !ui.sheet && !document.activeElement?.matches?.('input,select,textarea')) render(); });
-    if (r.action === 'pulled') { state = normalise(r.state); save(state); gh.busy = false; return render(); }
+    if (r.action === 'pulled') { state = normalise(r.state); syncLearn(state, plants()); save(state); gh.busy = false; return render(); }
   } catch (e) { gh.error = e.message; }
   gh.busy = false; paintGh();
 }
@@ -88,7 +89,7 @@ async function connectGh(join = false) {
   try {
     const remote = await pull({ token: gh.cfg.token, repo: gh.repo, branch: gh.branch });
     const has = remote.state && remote.state.updatedAt > 0;
-    if (has && (join || confirm(`GitHub already holds a saved garden from ${new Date(remote.state.updatedAt).toLocaleString('en-GB')}. Use it on this device? Choose Cancel to keep this device's garden and overwrite the saved one.`))) { state = normalise(remote.state); save(state); }
+    if (has && (join || confirm(`GitHub already holds a saved garden from ${new Date(remote.state.updatedAt).toLocaleString('en-GB')}. Use it on this device? Choose Cancel to keep this device's garden and overwrite the saved one.`))) { state = normalise(remote.state); syncLearn(state, plants()); save(state); }
     else { state.updatedAt = Date.now(); save(state); }
     gh.busy = false; await syncNow(); render();
   } catch (e) { gh.busy = false; gh.error = e.message; render(); }
@@ -709,6 +710,7 @@ document.addEventListener('change', e => {
   if (path === 'gh.token') { gh.cfg = { ...gh.cfg, token: el.value.trim(), sha: null }; saveCfg(gh.cfg); if (gh.cfg.token) connectGh(); else { gh.error = ''; render(); } return; }
   if (path.startsWith('ui.')) { ui[path.slice(3)] = el.value; return setTimeout(render); }
   if (path.startsWith('settings.') && v === null && !/lengthMm|widthMm|volumeL|fertDose/.test(path)) v = path.split('.').reduce((a, k) => a?.[k], { settings: DEFAULT_SETTINGS });
+  if (/^slots\.\w+\.(plant|sown)$/.test(path)) dropRun(state, path.split('.')[1]);   // results of a wrong plant or date are forgotten
   if (/^slots\.\w+\.plant$/.test(path)) { state.slots[path.split('.')[1]] = emptySlot(v); }
   else setPath(state, path, v);
   persist(); setTimeout(render);

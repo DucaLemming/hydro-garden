@@ -30,7 +30,7 @@ export function milestones(slot, p, est = DEFAULT_GROWTH) {
   const learned = est && typeof est === 'object';
   const f = learned ? est.harvest.d / packetDays(p).harvest : est;
   const grow = n => Math.round(Math.max(1, n) * f);
-  const sprout = slot.sprouted || addDays(S, learned && p.start === 'seed' ? est.sprout.d : germMid);
+  const sprout = slot.sprouted || addDays(S, learned ? (p.start === 'seed' ? est.sprout.d : 0) : germMid);
   const tl = learned ? (slot.trueLeaves || addDays(sprout, est.leaves.d)) : tlOf(slot, p);
   const ro = slot.rootsOut || addDays(tl, Math.max(2, p.roots - p.trueLeaves));
   const hd = learned ? est.harvest.d : grow((fruit ? p.flower : p.harvest) - p.trueLeaves);
