@@ -212,3 +212,5 @@ details.dates { border: 1px solid var(--line); border-radius: 8px; padding: .6re
 }
 
 .calwarn { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; justify-content: space-between; }
+
+.row.tight { margin: .2rem 0 0; gap: .4rem; }

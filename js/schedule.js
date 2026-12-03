@@ -14,22 +14,62 @@ export const CATS = {
 export const SLOT_IDS = ['A1', 'A2', 'A3', 'A4', 'B1', 'B2', 'B3', 'C1', 'C2', 'C3', 'C4'];
 export const HORIZON = 140;
 
-export function milestones(slot, p) {
+// Sprouting and the first true leaves follow the packet times (they matched real plants well).
+// Growing from seedling to harvest size depends on light and warmth, so that part is stretched by
+// the growth factor f, which the app learns from your own harvests (see growthSpeed below).
+export const DEFAULT_GROWTH = 1.8;
+const tlOf = (slot, p) => {
+  const germMid = Math.round((p.germ[0] + p.germ[1]) / 2);
+  const sprout = slot.sprouted || addDays(slot.sown, germMid);
+  return slot.trueLeaves || (slot.sprouted ? addDays(slot.sprouted, Math.max(3, p.trueLeaves - germMid)) : addDays(slot.sown, p.trueLeaves));
+};
+export function milestones(slot, p, f = DEFAULT_GROWTH) {
   if (!slot || !slot.sown || !p) return null;
   const S = slot.sown;
   const germMid = Math.round((p.germ[0] + p.germ[1]) / 2);
   const sprout = slot.sprouted || addDays(S, germMid);
-  const tl = slot.trueLeaves || (slot.sprouted ? addDays(slot.sprouted, Math.max(3, p.trueLeaves - germMid)) : addDays(S, p.trueLeaves));
+  const tl = tlOf(slot, p);
   const ro = slot.rootsOut || addDays(tl, Math.max(2, p.roots - p.trueLeaves));
-  const delay = diffDays(ro, addDays(S, p.roots));
-  const flower = p.flower ? (slot.flowers || addDays(S, p.flower + delay)) : null;
-  const harvest = p.cut === 'fruit' && flower ? addDays(flower, p.harvest - p.flower) : addDays(S, p.harvest + delay);
-  const end = p.life ? addDays(S, p.life + delay) : null;
-  return { S, sprout, tl, ro, delay, flower, harvest, end, sproutFrom: addDays(S, p.germ[0]), sproutBy: addDays(S, p.germ[1]) };
+  const grow = n => Math.round(Math.max(1, n) * f);
+  const flower = p.flower ? (slot.flowers || addDays(tl, grow(p.flower - p.trueLeaves))) : null;
+  let harvest = slot.firstHarvest || (p.cut === 'fruit' && flower ? addDays(flower, p.harvest - p.flower) : addDays(tl, grow(p.harvest - p.trueLeaves)));
+  // "Not ready yet" pushes this plant's first harvest at least a week past the day it was pressed.
+  if (!slot.firstHarvest && slot.notReady && harvest < addDays(slot.notReady, 7)) harvest = addDays(slot.notReady, 7);
+  const end = p.life ? addDays(harvest, grow(p.life - p.harvest)) : null;
+  const shape = p.shape ? addDays(tl, grow(p.shape - p.trueLeaves)) : null;
+  return { S, sprout, tl, ro, flower, harvest, end, shape, f, sproutFrom: addDays(S, p.germ[0]), sproutBy: addDays(S, p.germ[1]) };
 }
 
-export function stageOf(slot, p, d) {
-  const m = milestones(slot, p);
+// Learns how much slower (or faster) than the packet times plants grow in this tray.
+// Each plant gives one ratio: (real days from true leaves to harvest) / (packet days for the same stretch).
+// A recorded first harvest gives the exact ratio. A "not ready yet" gives a lower bound (ready at least a week later).
+// The median over all plants is used, so one odd plant does not throw the plan off.
+export function growthSpeed(state, plants, today) {
+  const s = state.settings || {};
+  const manual = Number(s.growthFactor) > 0 ? Number(s.growthFactor) : DEFAULT_GROWTH;
+  const obs = [];
+  for (const id of SLOT_IDS) {
+    const slot = state.slots[id], p = plants[slot?.plant];
+    if (!p || !slot.sown) continue;
+    const tl = tlOf(slot, p);
+    const base = p.cut === 'fruit' && p.flower && !slot.firstHarvest ? p.flower - p.trueLeaves : p.harvest - p.trueLeaves;
+    if (base < 5) continue;
+    let r = null, exact = false;
+    if (slot.firstHarvest) { r = diffDays(slot.firstHarvest, tl) / base; exact = true; }
+    else if (p.flower && slot.flowers) { r = diffDays(slot.flowers, tl) / base; exact = true; }
+    // Only a press after the packet time says anything about speed.
+    else if (slot.notReady && diffDays(slot.notReady, tl) >= base) r = diffDays(addDays(slot.notReady, 7), tl) / base;
+    if (r != null && isFinite(r)) obs.push({ id, plant: p.name, r: Math.min(4, Math.max(0.5, r)), exact });
+  }
+  if (s.growthMode === 'manual' || !obs.length) return { f: manual, obs, learned: false };
+  const sorted = obs.map(o => o.r).sort((x, y) => x - y), mid = sorted.length >> 1;
+  let f = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  if (obs.length < 3) f = (f * obs.length + manual * (3 - obs.length)) / 3; // little data: blend with the starting value
+  return { f: Math.round(f * 100) / 100, obs, learned: true };
+}
+
+export function stageOf(slot, p, d, f) {
+  const m = milestones(slot, p, f);
   if (!m) return { key: 'empty', label: p ? 'Not planted yet' : 'Empty' };
   if (d < m.S) return { key: 'planned', label: 'Planned' };
   if (m.end && d >= m.end) return { key: 'end', label: 'Due for replacing' };
@@ -52,12 +92,13 @@ export function doseText(s, strength) {
 
 export function buildSchedule(state, plants, today) {
   const s = state.settings, wt = waterTargets(s);
+  const speed = growthSpeed(state, plants, today), F = speed.f;
   const tasks = [], warnings = [];
   const add = t => tasks.push(t);
   const active = SLOT_IDS.map(id => ({ id, slot: state.slots[id], p: plants[state.slots[id]?.plant] }))
-    .filter(x => x.p && x.slot.sown).map(x => ({ ...x, m: milestones(x.slot, x.p) }));
+    .filter(x => x.p && x.slot.sown).map(x => ({ ...x, m: milestones(x.slot, x.p, F) }));
   const end = addDays(today, HORIZON);
-  if (!active.length) return { tasks, warnings, tank: null };
+  if (!active.length) return { tasks, warnings, tank: null, speed };
 
   const firstSow = active.map(x => x.m.S).sort()[0];
   const batch = active.filter(x => x.p.start === 'seed' && !x.slot.saucer && diffDays(x.m.S, firstSow) <= 21);
@@ -108,11 +149,11 @@ export function buildSchedule(state, plants, today) {
       add({ id: `${key}:tl`, date: m.tl, cat: 'care', slot: id, observe: slot.trueLeaves ? null : 'trueLeaves', title: `First true leaves expected: ${tag}`, detail: `No thinning needed.${L.topDress ? ` Fill ${L.topDress} mm of pebbles around the stems to keep light off the plug.` : ''}` });
     }
     if (plug && !slot.rootsOut) add({ id: `${key}:roots`, date: m.ro, cat: 'care', slot: id, observe: 'rootsOut', title: `Roots out of the plug? ${tag}`, detail: 'Lift the basket and look underneath. White roots coming through the pebbles or the basket holes count. Record the date so the water and fertilizer plan can follow.' });
-    if (p.shape) add({ id: `${key}:shape`, date: addDays(S, p.shape + m.delay), cat: 'care', slot: id, title: `Shape ${tag} for the first time`, detail: 'When it has 3 to 4 pairs of true leaves, cut the top just above the second pair from the bottom.' });
+    if (m.shape) add({ id: `${key}:shape`, date: m.shape, cat: 'care', slot: id, title: `Shape ${tag} for the first time`, detail: 'When it has 3 to 4 pairs of true leaves, cut the top just above the second pair from the bottom.' });
     if (p.flower) {
       if (!slot.flowers) add({ id: `${key}:flower`, date: m.flower, cat: 'fruit', slot: id, observe: 'flowers', title: `First flowers expected: ${tag}`, detail: p.pollinate ? 'From now on, touch the centre of every open flower with a soft brush once a day. Record the date of the first flower.' : 'Record the date of the first flower.' });
     }
-    add({ id: `${key}:harvest`, date: m.harvest, cat: p.cut === 'fruit' ? 'fruit' : 'harvest', slot: id, title: `First ${p.cut === 'fruit' ? 'ripe fruit' : 'harvest'}: ${tag}`, detail: p.how });
+    if (!slot.firstHarvest) add({ id: `${key}:harvest:${m.harvest}`, date: m.harvest, cat: p.cut === 'fruit' ? 'fruit' : 'harvest', slot: id, observe: 'firstHarvest', notReady: true, title: `First ${p.cut === 'fruit' ? 'ripe fruit' : 'harvest'}${slot.notReady ? ' (check again)' : ''}: ${tag}`, detail: `${p.how} Is it big enough? Press "Harvested today" after cutting. Still too small? Press "Not ready yet": the plan moves it a week on and learns that plants grow slower here.` });
     if (m.end) {
       if (plug) add({ id: `${key}:pre`, date: addDays(m.end, -Math.min(14, p.germ[1] + 4)), cat: 'sow', slot: id, title: `Start a new ${name} plug for ${id}`, detail: `Sow a fresh plug and stand it in a saucer with 5 mm of water under cling film. It replaces the old plant in ${id} in about two weeks.` });
       add({ id: `${key}:end`, date: m.end, cat: 'sow', slot: id, title: `Replace ${tag}`, detail: plug ? 'Harvest what is left, lift out the old plug, rinse the pebbles and set in the new plug. Then record the new sowing date for this slot.' : 'Harvest what is left and plant a fresh one. Then record the new date for this slot.' });
@@ -151,5 +192,5 @@ export function buildSchedule(state, plants, today) {
   }
   const from = addDays(today, -21);
   const out = tasks.filter(t => t.date >= from && t.date <= end).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
-  return { tasks: out, warnings, tank };
+  return { tasks: out, warnings, tank, speed };
 }

@@ -1,7 +1,7 @@
 import { load, save, defaults, emptySlot, encode, decode, normalise } from './store.js';
 import { geo, layers, waterTargets, DEFAULT_SETTINGS } from './geometry.js';
 import { allPlants, plantMap, CATS as PLANT_CATS, START_LABEL, sowText, short } from './plants.js';
-import { buildSchedule, milestones, stageOf, doseText, CATS, SLOT_IDS } from './schedule.js';
+import { buildSchedule, milestones, stageOf, doseText, growthSpeed, DEFAULT_GROWTH, CATS, SLOT_IDS } from './schedule.js';
 import { calendarItems, toICS } from './ics.js';
 import { sync, hasToken, hash } from './gcal.js';
 import { crossSection, gauge, cutGlyph } from './diagrams.js';
@@ -14,6 +14,7 @@ const ui = { sheet: null, cats: new Set(), showDone: false, q: '', sync: null, l
 const $ = sel => document.querySelector(sel);
 const plants = () => plantMap(state.custom);
 const sched = () => buildSchedule(state, plants(), today());
+const speedNow = () => growthSpeed(state, plants(), today());
 const persist = () => { state.updatedAt = Date.now(); save(state); schedulePush(); scheduleCal(); };
 
 // ---------- keeping Google Calendar in step with the plan ----------
@@ -120,15 +121,15 @@ function taskRow(t, { showDate = false } = {}) {
       <label for="t-${esc(t.id)}" class="task-title">${esc(t.title)}</label>
       <div class="task-meta">${chip(t.cat)}${showDate || late ? `<span class="${late ? 'late' : ''}">${late ? `since ${fmt(t.date)}` : fmt(t.date)}</span>` : ''}</div>
       <details class="task-how"><summary>How</summary><p class="task-detail">${esc(t.detail)}</p></details>
-      ${t.observe && !done ? `<button class="btn small" data-action="observe" data-slot="${t.slot}" data-key="${t.observe}">Yes, I saw it today</button>` : ''}
+      ${t.observe && !done ? `<div class="row tight"><button class="btn small" data-action="observe" data-slot="${t.slot}" data-key="${t.observe}" data-id="${esc(t.id)}">${t.observe === 'firstHarvest' ? 'Harvested today' : 'Yes, I saw it today'}</button>${t.notReady && t.date <= today() ? `<button class="btn small" data-action="not-ready" data-slot="${t.slot}">Not ready yet</button>` : ''}</div>` : ''}
       ${t.waterChange && !done ? `<button class="btn small" data-action="water-changed" data-id="${esc(t.id)}">Changed the water today</button>` : ''}
     </div></li>`;
 }
 
 function trayMap(compact = false) {
-  const pm = plants(), d = today(), right = state.settings.funnelSide === 'right';
+  const pm = plants(), d = today(), right = state.settings.funnelSide === 'right', F = speedNow().f;
   const slot = id => {
-    const sl = state.slots[id], p = pm[sl.plant], st = stageOf(sl, p, d);
+    const sl = state.slots[id], p = pm[sl.plant], st = stageOf(sl, p, d, F);
     return `<button class="slot st-${st.key} ${p?.height === 'tall' ? 'tall' : ''}" data-action="open-slot" data-slot="${id}" aria-label="Slot ${id}: ${p ? esc(p.name) : 'empty'}, ${st.label}">
       <span class="slot-id">${id}</span><span class="slot-name">${p ? esc(short(p)) : 'Empty'}</span><span class="slot-stage">${st.label}</span></button>`;
   };
@@ -261,6 +262,8 @@ function plantingSteps(p) {
   ];
 }
 
+const hd = p => Math.round(p.trueLeaves + (p.harvest - p.trueLeaves) * speedNow().f);
+const ld = p => Math.round(p.trueLeaves + (p.life - p.trueLeaves) * speedNow().f);
 function plantFacts(p) {
   const rows = [
     ['Start from', START_LABEL[p.start]],
@@ -268,8 +271,8 @@ function plantFacts(p) {
     p.start === 'seed' ? ['Sprouts after', `${p.germ[0]} to ${p.germ[1]} days`] : ['Settles in', `${p.germ[0]} to ${p.germ[1]} days`],
     p.start === 'seed' && p.keep < p.seeds[1] ? ['Thin to', `${p.keep} plants`] : null,
     p.flower ? ['First flowers', `about day ${p.flower}`] : null,
-    ['First harvest', `about day ${p.harvest} (week ${Math.ceil(p.harvest / 7)})`],
-    ['Lasts', p.life ? `about ${p.life} days, then replace` : 'many months'],
+    ['First harvest', `about day ${hd(p)} (week ${Math.ceil(hd(p) / 7)}) in your tray`],
+    ['Lasts', p.life ? `about ${ld(p)} days, then replace` : 'many months'],
     ['Height', `${p.height}${p.cm ? `, ${p.cm[0]} to ${p.cm[1]} cm` : ''}`],
     ['Water', { wet: 'loves wet roots', normal: 'normal', dry: 'prefers a drier root zone' }[p.water]],
   ].filter(Boolean);
@@ -309,7 +312,7 @@ function viewPlants(id) {
   return `<header class="view-head"><h1>Plants</h1><p class="sub">${all.length} plants that suit small baskets without a pump. Open one for seed counts, layers and harvest.</p></header>
   <section class="card">
     ${field({ id: 'plant-q', label: 'Find a plant', type: 'search', value: ui.q, path: 'ui.q', placeholder: 'Basil, Rucola, ...', help: 'Type part of a plant name in English or German. The list below narrows as you type.' })}
-    ${cats.map(c => { const ps = list.filter(p => p.cat === c); return ps.length ? `<h2 class="cat">${c}</h2><ul class="plant-list">${ps.map(p => `<li><a href="#/plants/${p.id}"><span class="pl-name">${esc(p.name)}${p.de ? `<small>${esc(p.de)}</small>` : ''}</span><span class="pl-meta">${dots(p.fit)}<span>${p.start === 'seed' ? `${p.seeds[0] === p.seeds[1] ? p.seeds[0] : `${p.seeds[0]} to ${p.seeds[1]}`} seeds` : START_LABEL[p.start].split(',')[0]}</span><span>harvest day ${p.harvest}</span></span></a></li>`).join('')}</ul>` : ''; }).join('')}
+    ${cats.map(c => { const ps = list.filter(p => p.cat === c); return ps.length ? `<h2 class="cat">${c}</h2><ul class="plant-list">${ps.map(p => `<li><a href="#/plants/${p.id}"><span class="pl-name">${esc(p.name)}${p.de ? `<small>${esc(p.de)}</small>` : ''}</span><span class="pl-meta">${dots(p.fit)}<span>${p.start === 'seed' ? `${p.seeds[0] === p.seeds[1] ? p.seeds[0] : `${p.seeds[0]} to ${p.seeds[1]}`} seeds` : START_LABEL[p.start].split(',')[0]}</span><span>harvest about day ${hd(p)}</span></span></a></li>`).join('')}</ul>` : ''; }).join('')}
     ${list.length ? '' : '<p class="empty">No plant matches. Add it as your own plant below.</p>'}
   </section>
   <section class="card"><h2>Add your own plant</h2><p>For anything not in the list. Take the numbers from the seed packet.</p><form id="custom-form" class="grid2">
@@ -377,6 +380,7 @@ function viewSettings() {
     ${f('p-h', 'Seed plug height, swollen', 'settings.plug.height', 'Height of a seed plug after soaking.', { min: 15, max: 80 })}
     ${f('p-base', 'Pebble bed under the plug', 'settings.baseLayer', `Thickness of the pebble layer under each plug. Keep it at ${round(g.inMax - 5)} mm or less so the plug still reaches the water at MAX.`, { max: 40, step: 1 })}
   </div></section>
+  ${growthCard()}
   <section class="card"><h2>Fertilizer, water changes and reminders</h2><div class="grid2">
     ${field({ id: 'fert', label: 'Fertilizer dose on the label', unit: 'ml per litre', path: 'settings.fertDose', value: s.fertDose, min: 0.1, max: 50, step: 0.1, placeholder: 'e.g. 4', help: 'The full dose printed on your nutrient bottle for one litre of water. If the label says "5 ml per 2 litres", enter 2.5.' })}
     ${field({ id: 'wc', label: 'Full water change every', unit: 'days', path: 'settings.waterChangeDays', value: s.waterChangeDays, min: 5, max: 60, step: 1, help: 'How many days pass between complete water changes. 14 is a good start; go to 21 if the water stays clear.' })}
@@ -445,11 +449,24 @@ function viewSettings() {
   </section>`;
 }
 
+function growthCard() {
+  const sp = speedNow(), s = state.settings, pct = Math.round(100 / sp.f);
+  return `<section class="card" id="growth"><h2>Growth speed</h2>
+    <p>Sprouting follows the seed packet times. Growing from seedling to harvest size depends on light and warmth, so the plan stretches that part by a factor.
+    ${sp.learned ? `Learned from ${sp.obs.length} plant${sp.obs.length > 1 ? 's' : ''}: they take <strong>${sp.f.toFixed(2)} times</strong> as long as the packet says (about ${pct} % of packet speed).` : `No harvests recorded yet, so it uses the starting value: <strong>${sp.f.toFixed(2)} times</strong> the packet time.`}</p>
+    <p>Every "Harvested today" and every "Not ready yet" on a harvest task updates this, and all dates in the plan and the calendar follow.</p>
+    ${sp.obs.length ? `<div class="tablewrap"><table><thead><tr><th>Slot</th><th>Plant</th><th>Factor</th><th>From</th></tr></thead><tbody>${sp.obs.map(o => `<tr><td>${o.id}</td><td>${esc(o.plant)}</td><td>${o.r.toFixed(2)}</td><td>${o.exact ? 'recorded date' : 'not ready yet, at least'}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    <div class="grid2">
+    ${field({ id: 'g-mode', label: 'How to set the speed', type: 'select', path: 'settings.growthMode', value: s.growthMode || 'auto', options: [['auto', 'Learn from my plants'], ['manual', 'Use my value below']], help: 'Learn from my plants: the factor follows your recorded harvests. Use my value: the factor below is always used.' })}
+    ${field({ id: 'g-f', label: 'Starting value', path: 'settings.growthFactor', value: s.growthFactor ?? DEFAULT_GROWTH, unit: 'times packet time', min: 0.5, max: 4, step: 0.1, help: 'How much longer than the seed packet plants take from seedling to harvest. 1 = as on the packet, 2 = twice as long. Used until your first harvests are recorded, and always in "Use my value" mode.' })}
+    </div></section>`;
+}
+
 function slotSheet(id) {
-  const sl = state.slots[id], pm = plants(), p = pm[sl.plant], m = milestones(sl, p), d = today();
+  const sl = state.slots[id], pm = plants(), p = pm[sl.plant], F = speedNow().f, m = milestones(sl, p, F), d = today();
   const opts = [['', 'Empty slot'], ...allPlants(state.custom).map(x => [x.id, `${x.name}${x.fit === 1 ? ' (poor match)' : ''}`])];
   const df = (key, label, help) => field({ id: `s-${key}`, label, type: 'date', path: `slots.${id}.${key}`, value: sl[key], max: addDays(d, 365), help });
-  const st = stageOf(sl, p, d);
+  const st = stageOf(sl, p, d, F);
   return `<div class="sheet-back" data-action="close-sheet"></div>
   <div class="sheet" role="dialog" aria-modal="true" aria-label="Slot ${id}">
     <div class="sheet-head"><h2>Slot ${id}${p ? `: ${esc(p.name)}` : ''}</h2><button class="btn small" data-action="close-sheet">Close</button></div>
@@ -462,6 +479,7 @@ function slotSheet(id) {
       ${p.start === 'seed' ? df('sprouted', 'First green seen on', 'The day you first saw a sprout in this basket. Leave empty until it happens. Later dates then follow your plant instead of the average.') : ''}
       ${p.start === 'seed' ? df('trueLeaves', 'First true leaves on', 'The day the second pair of leaves appeared, the ones that look like the real plant. Leave empty until it happens.') : ''}
       ${p.start === 'seed' ? df('rootsOut', 'Roots out of the plug on', 'The day you first saw white roots coming out under the plug or through the basket. Leave empty until it happens. This sets when the water level drops and the fertilizer rises.') : ''}
+      ${df('firstHarvest', 'First harvest on', 'The day you first cut or picked from this plant. Leave empty until it happens. It teaches the plan how fast plants really grow in your tray.')}
       ${p.flower ? df('flowers', 'First flower open on', 'The day the first flower opened. Leave empty until it happens. The ripening date follows from it.') : ''}
       ${p.start === 'seed' ? field({ id: 's-saucer', label: 'Started in a saucer, not in the tray', type: 'checkbox', path: `slots.${id}.saucer`, value: sl.saucer, help: 'Tick this if the plug germinates outside the tray in a saucer of water, as recommended when you re-sow into a running tray. The tank level then ignores this plug.' }) : ''}
     </div></details>
@@ -497,7 +515,8 @@ const actions = {
   'open-slot'(el) { ui.sheet = el.dataset.slot; render(); document.querySelector('.sheet')?.scrollTo(0, 0); },
   'close-sheet'() { ui.sheet = null; render(); },
   'close-sheet-link'() { ui.sheet = null; },
-  observe(el) { state.slots[el.dataset.slot][el.dataset.key] = today(); commit(); },
+  observe(el) { state.slots[el.dataset.slot][el.dataset.key] = today(); if (el.dataset.id) state.done[el.dataset.id] = today(); commit(); },
+  'not-ready'(el) { state.slots[el.dataset.slot].notReady = today(); commit(); },
   'water-changed'(el) { state.tankLastChange = today(); state.done[el.dataset.id] = today(); commit(); },
   'sow-all'() { const day = ui.sowDay || today(); for (const id of SLOT_IDS) if (state.slots[id].plant && !state.slots[id].sown) state.slots[id].sown = day; commit(); },
   'sow-today'(el) { state.slots[el.dataset.slot].sown = today(); commit(); },

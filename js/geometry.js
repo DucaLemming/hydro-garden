@@ -10,6 +10,8 @@ export const DEFAULT_SETTINGS = {
   baseLayer: 15,
   fertDose: null,          // ml per litre, from the bottle label
   waterChangeDays: 14,
+  growthMode: 'auto',
+  growthFactor: 1.8,
   topUpDays: 3,
   lightStart: '07:00',
   reminderTime: '18:00',

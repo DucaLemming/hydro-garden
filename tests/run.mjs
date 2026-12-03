@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { DEFAULT_SETTINGS, geo, layers, waterTargets, mark } from '../js/geometry.js';
 import { PLANTS, plantMap } from '../js/plants.js';
-import { buildSchedule, milestones, SLOT_IDS } from '../js/schedule.js';
+import { buildSchedule, milestones, growthSpeed, DEFAULT_GROWTH, SLOT_IDS } from '../js/schedule.js';
 import { calendarItems, toICS } from '../js/ics.js';
 import { CATS } from '../js/schedule.js';
 import { addDays, diffDays } from '../js/util.js';
@@ -34,7 +34,7 @@ assert.equal(new Set(sch.tasks.map(t => t.id)).size, sch.tasks.length);
 for (const t of sch.tasks.slice(0, 400)) assert.ok(CATS[t.cat] && t.title && t.detail && /^\d{4}-\d\d-\d\d$/.test(t.date));
 // entering an observed date shifts later tasks
 const st2 = structuredClone(state); st2.slots.A2.sprouted = addDays(today, 14);
-const h1 = sch.tasks.find(t => t.id === `A2:${today}:harvest`).date, h2 = buildSchedule(st2, pm, today).tasks.find(t => t.id === `A2:${today}:harvest`).date;
+const hk = `A2:${today}:harvest:`, h1 = sch.tasks.find(t => t.id.startsWith(hk)).date, h2 = buildSchedule(st2, pm, today).tasks.find(t => t.id.startsWith(hk)).date;
 assert.ok(diffDays(h2, h1) > 0, 'late sprout delays harvest');
 // late re-sow warns
 const st3 = structuredClone(state); st3.slots.C1 = { plant: 'coriander', sown: addDays(today, 50) };
@@ -57,6 +57,26 @@ console.log(sch.tasks.slice(0, 60).map(t => `${t.date} ${t.cat.padEnd(7)} ${t.ti
   assert.equal(sl.filter(t => t.date <= later).length, 1, 'only the latest past check stays');
   const st4 = structuredClone(state); st4.slots.C1.sprouted = addDays(today, 8);
   assert.equal(buildSchedule(st4, pm, today).tasks.filter(t => t.id.startsWith(cid)).length, 0, 'recording sprouts ends the checks'); }
+// growth speed learns from harvests and "not ready yet"
+{ const base = structuredClone(state);
+  assert.equal(growthSpeed(base, pm, today).f, DEFAULT_GROWTH);
+  const r = pm.rocket, tl = milestones(base.slots.C3, r).tl;
+  const st5 = structuredClone(base);   // three plants harvested at 2.5x the packet time
+  for (const id of ['C2', 'C3', 'C4']) { const p = pm[st5.slots[id].plant]; st5.slots[id].firstHarvest = addDays(milestones(st5.slots[id], p).tl, Math.round((p.harvest - p.trueLeaves) * 2.5)); }
+  const g5 = growthSpeed(st5, pm, today); assert.ok(g5.learned && Math.abs(g5.f - 2.5) < 0.15, `learned ${g5.f}`);
+  // the learned speed moves the other plants' harvest later
+  const hA = s => buildSchedule(s, pm, today).tasks.find(t => t.id.startsWith(`A2:${today}:harvest:`)).date;
+  assert.ok(hA(st5) > hA(base), 'others shift later');
+  // not ready yet pushes that plant a week on from the press
+  const st6 = structuredClone(base), press = addDays(today, 40); st6.slots.C3.notReady = press;
+  assert.ok(milestones(st6.slots.C3, r).harvest >= addDays(press, 7));
+  assert.ok(growthSpeed(st6, pm, today).learned && growthSpeed(st6, pm, today).f > DEFAULT_GROWTH, 'late not-ready slows the plan');
+  const st8 = structuredClone(base); st8.slots.C3.notReady = addDays(today, 5); assert.equal(growthSpeed(st8, pm, today).f, DEFAULT_GROWTH, 'early press is ignored');
+  // recording a harvest removes the first-harvest task for that slot
+  const st7 = structuredClone(base); st7.slots.C3.firstHarvest = addDays(today, 30);
+  assert.ok(!buildSchedule(st7, pm, today).tasks.some(t => t.id.startsWith(`C3:${today}:harvest:`)));
+  // manual mode ignores observations
+  st5.settings.growthMode = 'manual'; st5.settings.growthFactor = 1.2; assert.equal(growthSpeed(st5, pm, today).f, 1.2); }
 console.log('ALL TESTS PASSED');
 
 // --- Google Calendar sync against a fake API
